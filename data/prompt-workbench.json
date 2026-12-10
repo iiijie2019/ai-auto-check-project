@@ -1,0 +1,68 @@
+{
+  "formatVersion": 1,
+  "features": {
+    "customer-answer": {
+      "versions": [
+        {
+          "version": "wb-c06f8b8a-b4fc-47f9-92ba-dba51489263b",
+          "createdAt": "2026-12-10T06:42:59.724Z",
+          "draft": {
+            "system": "你负责根据已知业务事实回答客户的当前问题。\n1. 以提供的业务事实为依据。对订单状态、时间、金额、权限和政策等缺失事实，明确说明尚待确认。\n2. 能回答时先给结论，再给出客户可执行的下一步，status 为 answered。\n3. 缺少回答所需的关键信息时，只追问必要信息，status 为 needs_info。\n4. 需要人工权限或审核时，说明原因和已知的联系途径，status 为 handoff。\n5. answer 是可直接展示给客户的简洁答复。输出 JSON，例如 {\"answer\":\"请提供订单号，我可以帮你确认发货进度。\",\"status\":\"needs_info\"}。",
+            "userTemplate": "客户原文：\n{{question}}\n\n业务事实：\n{{facts}}",
+            "temperature": 1.7
+          }
+        }
+      ],
+      "samples": [],
+      "runs": [
+        {
+          "id": "c69ee11b-457b-464c-a09a-926c848db534",
+          "createdAt": "2026-12-10T06:38:40.444Z",
+          "version": "1.0.0",
+          "input": {
+            "question": "我的订单怎么还没到？",
+            "facts": "客户尚未提供订单号，暂未取得订单状态。"
+          },
+          "baseline": {
+            "durationMs": 742,
+            "promptTokens": 257,
+            "completionTokens": 21,
+            "model": "deepseek-flash",
+            "raw": "{\"answer\":\"请提供订单号，我可以帮你确认发货进度。\",\"status\":\"needs_info\"}",
+            "status": "ok",
+            "data": {
+              "answer": "请提供订单号，我可以帮你确认发货进度。",
+              "status": "needs_info"
+            },
+            "answer": "请提供订单号，我可以帮你确认发货进度。"
+          },
+          "draft": {
+            "durationMs": 1111,
+            "promptTokens": 257,
+            "completionTokens": 26,
+            "model": "deepseek-flash",
+            "raw": "{\"answer\":\"为了帮你确认订单进度，我需要你的订单号，方便提供一下吗？\",\"status\":\"needs_info\"}",
+            "status": "ok",
+            "data": {
+              "answer": "为了帮你确认订单进度，我需要你的订单号，方便提供一下吗？",
+              "status": "needs_info"
+            },
+            "answer": "为了帮你确认订单进度，我需要你的订单号，方便提供一下吗？"
+          },
+          "prompts": {
+            "baseline": {
+              "system": "你负责根据已知业务事实回答客户的当前问题。\n1. 以提供的业务事实为依据。对订单状态、时间、金额、权限和政策等缺失事实，明确说明尚待确认。\n2. 能回答时先给结论，再给出客户可执行的下一步，status 为 answered。\n3. 缺少回答所需的关键信息时，只追问必要信息，status 为 needs_info。\n4. 需要人工权限或审核时，说明原因和已知的联系途径，status 为 handoff。\n5. answer 是可直接展示给客户的简洁答复。输出 JSON，例如 {\"answer\":\"请提供订单号，我可以帮你确认发货进度。\",\"status\":\"needs_info\"}。",
+              "userTemplate": "客户原文：\n{{question}}\n\n业务事实：\n{{facts}}",
+              "temperature": 0.2
+            },
+            "draft": {
+              "system": "你负责根据已知业务事实回答客户的当前问题。\n1. 以提供的业务事实为依据。对订单状态、时间、金额、权限和政策等缺失事实，明确说明尚待确认。\n2. 能回答时先给结论，再给出客户可执行的下一步，status 为 answered。\n3. 缺少回答所需的关键信息时，只追问必要信息，status 为 needs_info。\n4. 需要人工权限或审核时，说明原因和已知的联系途径，status 为 handoff。\n5. answer 是可直接展示给客户的简洁答复。输出 JSON，例如 {\"answer\":\"请提供订单号，我可以帮你确认发货进度。\",\"status\":\"needs_info\"}。",
+              "userTemplate": "客户原文：\n{{question}}\n\n业务事实：\n{{facts}}",
+              "temperature": 1.7
+            }
+          }
+        }
+      ]
+    }
+  }
+}

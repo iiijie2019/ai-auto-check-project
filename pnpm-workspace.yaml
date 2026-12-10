@@ -1,0 +1,7 @@
+# pnpm 11 依赖构建脚本许可
+# @nestjs/core 的 postinstall 只是 opencollective 赞助提示，跳过不影响运行
+allowBuilds:
+  # The bundled macOS executables use postinstall to set their execute bit.
+  '@ffmpeg-installer/darwin-arm64': true
+  '@ffprobe-installer/darwin-arm64': true
+  '@nestjs/core': false

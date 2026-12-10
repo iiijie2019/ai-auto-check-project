@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json.schemastore.org/nest-cli",
+  "collection": "@nestjs/schematics",
+  "sourceRoot": "src",
+  "compilerOptions": {
+    "deleteOutDir": true,
+    "assets": [
+      { "include": "workbench/ui/*", "watchAssets": true },
+      { "include": "video-review/ui/*", "watchAssets": true },
+      { "include": "video-review/native/*", "watchAssets": true }
+    ]
+  }
+}

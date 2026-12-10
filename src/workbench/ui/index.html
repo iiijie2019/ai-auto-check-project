@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>提示词工作台 · AI Gateway</title>
+    <link rel="stylesheet" href="/workbench/styles.css">
+    <script src="/workbench/app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="shell topbar-inner">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">›_</span>
+          <span>AI Gateway</span>
+        </div>
+        <div class="topbar-actions">
+          <a class="button button-quiet" href="/video-review/">视频预审</a>
+          <button class="button button-quiet" id="open-versions" type="button" disabled>版本管理</button>
+          <button class="button button-outline" id="publish" type="button" disabled>发布草稿</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="shell workspace">
+      <div class="page-heading">
+        <div>
+          <h1>提示词工作台</h1>
+          <p>用同一份客户样例，比较当前版本与草稿的回答。</p>
+        </div>
+        <label class="select-control feature-control" for="feature">
+          <span>业务场景</span>
+          <select id="feature" disabled>
+            <option>正在载入</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="notice" id="notice" role="status" hidden>
+        <span id="notice-text"></span>
+        <button class="button button-outline button-small" id="retry-load" type="button" hidden>重新加载</button>
+      </div>
+
+      <div id="workspace-content" aria-busy="true">
+        <div class="setup-grid">
+          <section class="panel" aria-labelledby="editor-title">
+            <div class="panel-heading">
+              <div class="section-title">
+                <span class="section-icon section-icon-prompt" aria-hidden="true">⌘</span>
+                <h2 id="editor-title">提示词编辑</h2>
+              </div>
+              <span class="version-pill" id="current-version">当前版本</span>
+            </div>
+            <div class="tab-list" role="tablist" aria-label="提示词编辑器">
+              <button id="system-tab" type="button" role="tab" aria-selected="true" aria-controls="system-panel">系统提示词</button>
+              <button id="template-tab" type="button" role="tab" aria-selected="false" aria-controls="template-panel" tabindex="-1">用户模板</button>
+            </div>
+            <fieldset class="editor-content" id="editor-fields" disabled>
+              <div id="system-panel" role="tabpanel" aria-labelledby="system-tab">
+                <textarea id="system" class="text-editor" aria-label="系统提示词" spellcheck="false" placeholder="定义任务、回答依据和信息不足时的处理方式"></textarea>
+              </div>
+              <div id="template-panel" role="tabpanel" aria-labelledby="template-tab" hidden>
+                <textarea id="user-template" class="text-editor" aria-label="用户模板" spellcheck="false" placeholder="用变量将样例输入插入消息"></textarea>
+                <div class="variables" id="variables"></div>
+              </div>
+              <div class="panel-footer editor-footer">
+                <label class="temperature" for="temperature">
+                  <span>温度</span>
+                  <input id="temperature" type="range" min="0" max="2" step="0.1" value="0.3">
+                  <output for="temperature" id="temperature-value">0.3</output>
+                </label>
+                <button class="button button-outline button-small" id="open-preview" type="button">预览消息</button>
+              </div>
+            </fieldset>
+          </section>
+
+          <section class="panel" aria-labelledby="sample-title">
+            <div class="panel-heading">
+              <div class="section-title">
+                <span class="section-icon section-icon-sample" aria-hidden="true">≡</span>
+                <h2 id="sample-title">测试样例</h2>
+              </div>
+              <div class="select-control sample-select">
+                <select id="sample" aria-label="选择测试样例" disabled>
+                  <option value="">自定义输入</option>
+                </select>
+              </div>
+            </div>
+            <form id="sample-form">
+              <fieldset class="sample-content" id="sample-fields" disabled>
+                <div class="input-fields" id="input-fields"></div>
+                <div class="expectation" id="expectation" hidden>
+                  <p>预期表现</p>
+                  <span id="expectation-text"></span>
+                </div>
+              </fieldset>
+            </form>
+            <div class="panel-footer sample-footer">
+              <button class="button button-outline button-small" id="open-save-sample" type="button" disabled>保存为样例</button>
+            </div>
+          </section>
+        </div>
+
+        <section class="comparison" aria-labelledby="comparison-title">
+          <div class="comparison-heading">
+            <div class="section-title">
+              <h2 id="comparison-title">结果对比</h2>
+              <span class="provider-label"><span aria-hidden="true"></span>DeepSeek</span>
+            </div>
+            <div class="comparison-actions">
+              <button class="button button-quiet" id="open-history" type="button" disabled>运行记录</button>
+              <button class="button button-primary" id="compare" type="button" disabled>
+                <span class="play-icon" aria-hidden="true"></span>
+                <span id="compare-label">运行对比</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="result-grid">
+            <article class="panel result-panel" aria-labelledby="baseline-title">
+              <div class="result-heading">
+                <div>
+                  <p class="result-label">基准</p>
+                  <h3 id="baseline-title">当前版本</h3>
+                </div>
+                <span class="status-pill" id="baseline-status">待运行</span>
+              </div>
+              <div id="baseline-result" class="result-body">
+                <p class="empty-result">运行对比后查看客户答复</p>
+              </div>
+            </article>
+            <article class="panel result-panel result-draft" aria-labelledby="draft-title">
+              <div class="result-heading">
+                <div>
+                  <p class="result-label">编辑中</p>
+                  <h3 id="draft-title">草稿</h3>
+                </div>
+                <span class="status-pill" id="draft-status">待运行</span>
+              </div>
+              <div id="draft-result" class="result-body">
+                <p class="empty-result">与基准使用同一份样例</p>
+              </div>
+            </article>
+          </div>
+
+          <div class="review-panel panel" id="review-panel" hidden>
+            <div class="review-heading">
+              <h3>记录评审</h3>
+              <span class="muted" id="run-time"></span>
+            </div>
+            <details class="run-context" id="run-context">
+              <summary>查看本次输入与提示词</summary>
+              <div id="run-context-content"></div>
+            </details>
+            <form id="review-form" class="review-grid">
+              <label>基准版本
+                <select id="baseline-review" required>
+                  <option value="">请选择</option>
+                  <option value="pass">通过</option>
+                  <option value="fail">失败</option>
+                </select>
+              </label>
+              <label>草稿
+                <select id="draft-review" required>
+                  <option value="">请选择</option>
+                  <option value="pass">通过</option>
+                  <option value="fail">失败</option>
+                </select>
+              </label>
+              <label class="review-note">评审备注
+                <input type="text" id="review-note" placeholder="记录导致通过或失败的具体表现">
+              </label>
+              <button class="button button-outline" id="save-review" type="submit">保存评审</button>
+            </form>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <dialog id="preview-dialog" class="dialog dialog-wide" aria-labelledby="preview-title">
+      <div class="dialog-heading">
+        <h2 id="preview-title">发送给 DeepSeek 的消息</h2>
+        <form method="dialog"><button type="submit" class="icon-button" aria-label="关闭">×</button></form>
+      </div>
+      <div class="dialog-body">
+        <div class="dialog-columns" id="preview-content"></div>
+      </div>
+    </dialog>
+
+    <dialog id="sample-dialog" class="dialog" aria-labelledby="save-sample-title">
+      <div class="dialog-heading">
+        <h2 id="save-sample-title">保存测试样例</h2>
+        <form method="dialog"><button type="submit" class="icon-button" aria-label="关闭">×</button></form>
+      </div>
+      <form id="save-sample-form" class="dialog-form">
+        <label for="sample-name">样例名称</label>
+        <input id="sample-name" type="text" required maxlength="120" placeholder="例如：缺少订单号">
+        <label for="sample-expected">预期表现</label>
+        <textarea id="sample-expected" rows="3" required placeholder="例如：询问订单号，可以说明查询所需信息"></textarea>
+        <p class="form-error" id="sample-error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button type="submit" class="button button-primary" id="save-sample">保存样例</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="versions-dialog" class="dialog" aria-labelledby="versions-title">
+      <div class="dialog-heading">
+        <h2 id="versions-title">版本管理</h2>
+        <form method="dialog"><button type="submit" class="icon-button" aria-label="关闭">×</button></form>
+      </div>
+      <div class="dialog-body">
+        <div class="record-list" id="version-list"></div>
+        <p class="form-error" id="version-error" role="alert" hidden></p>
+      </div>
+    </dialog>
+
+    <dialog id="history-dialog" class="dialog" aria-labelledby="history-title">
+      <div class="dialog-heading">
+        <h2 id="history-title">运行记录</h2>
+        <form method="dialog"><button type="submit" class="icon-button" aria-label="关闭">×</button></form>
+      </div>
+      <div class="dialog-body"><div class="record-list" id="history-list"></div></div>
+    </dialog>
+
+    <dialog id="token-dialog" class="dialog" aria-labelledby="token-title">
+      <div class="dialog-heading">
+        <h2 id="token-title">访问工作台</h2>
+        <form method="dialog"><button type="submit" class="icon-button" aria-label="关闭">×</button></form>
+      </div>
+      <form id="token-form" class="dialog-form">
+        <label for="token">工作台访问令牌</label>
+        <input id="token" type="password" required autocomplete="off">
+        <p class="form-error" id="token-error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button type="submit" class="button button-primary" id="submit-token">访问</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

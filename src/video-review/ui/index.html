@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>视频预审 · AI Gateway</title>
+    <link rel="stylesheet" href="/video-review/styles.css">
+    <script src="/video-review/app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="shell topbar-inner">
+        <a class="brand" href="/workbench/"><span class="brand-mark" aria-hidden="true">›_</span> AI Gateway</a>
+        <nav aria-label="工作台导航">
+          <a href="/workbench/">提示词工作台</a>
+          <a href="/video-review/" aria-current="page">视频预审</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="shell workspace">
+      <div class="page-heading">
+        <h1>视频预审</h1>
+        <p>选择采集目录，检查视频质量并导出审核结果。</p>
+      </div>
+
+      <div id="notice" class="notice" hidden>
+        <span id="notice-text" role="status"></span>
+        <button id="retry-config" type="button" class="button button-outline" hidden>重新连接</button>
+        <button id="retry-report" type="button" class="button button-outline" hidden>重试失败记录</button>
+      </div>
+
+      <div class="setup-grid">
+        <section class="panel setup" aria-labelledby="folder-title">
+          <h2 id="folder-title">采集目录</h2>
+          <div class="folder">
+            <span class="folder-icon" aria-hidden="true"></span>
+            <div class="folder-info">
+              <strong id="folder-name">尚未选择目录</strong>
+              <p id="folder-description">支持 MP4、MOV、MKV 等视频，自动扫描子目录。</p>
+            </div>
+            <button id="choose-folder" class="button button-outline" type="button">选择文件夹</button>
+            <input id="folder-picker" type="file" webkitdirectory multiple hidden aria-label="选择采集文件夹">
+          </div>
+          <div class="setup-actions">
+            <p>视频仅在本机处理。</p>
+            <button id="start-review" class="button button-primary" type="button" disabled>
+              <span class="play-icon" aria-hidden="true"></span>
+              <span id="start-label">开始审核</span>
+            </button>
+          </div>
+        </section>
+
+        <section class="panel coverage" aria-labelledby="coverage-title">
+          <h2 id="coverage-title">检测能力</h2>
+          <div class="coverage-row">
+            <div><strong>本机视频检测</strong><p>时长、损坏、黑屏、欠曝、模糊、静帧</p></div>
+            <span id="media-state" class="pill">正在检查</span>
+          </div>
+          <div class="coverage-row">
+            <div><strong>AI 画面复核</strong><p id="vision-text">审核具有疑问的画面</p></div>
+            <span id="vision-state" class="pill">正在检查</span>
+          </div>
+        </section>
+      </div>
+
+      <section class="results" aria-labelledby="results-title">
+        <div class="results-heading">
+          <div>
+            <h2 id="results-title">审核结果</h2>
+            <p id="result-caption">批次完成后可下载 XLSX 报告。</p>
+          </div>
+          <a id="export-xlsx" class="button button-outline" aria-disabled="true" download>
+            <span class="download-icon" aria-hidden="true">↓</span> 导出 XLSX
+          </a>
+        </div>
+
+        <div id="batch-overview" class="panel overview" hidden>
+          <div class="progress-heading">
+            <strong id="progress-title" role="status">正在审核</strong>
+            <span id="progress-count" class="mono"></span>
+          </div>
+          <progress id="batch-progress" value="0" max="1" aria-label="批次处理进度"></progress>
+          <div class="summary">
+            <span>完成 <strong id="completed-count">0</strong></span>
+            <span>失败 <strong id="failed-count">0</strong></span>
+            <span>跳过 <strong id="skipped-count">0</strong></span>
+            <span>问题项 <strong id="issue-count">0</strong></span>
+            <span id="estimated-rate-summary" hidden title="按已完成且可读取的视频实录时长加权；短片按 0 有效时长计入。">预估有效率 <strong id="estimated-rate"></strong></span>
+          </div>
+          <p id="transfer-caption" hidden></p>
+        </div>
+
+        <div class="panel records">
+          <div class="records-toolbar" id="records-toolbar" hidden>
+            <label for="result-filter">查看
+              <select id="result-filter">
+                <option value="all">全部视频</option>
+                <option value="attention">需处理</option>
+                <option value="failed">审核失败</option>
+                <option value="skipped">已跳过</option>
+              </select>
+            </label>
+          </div>
+          <div id="empty-results" class="empty">
+            <span class="empty-icon" aria-hidden="true"><i></i></span>
+            <strong id="empty-title">暂无审核结果</strong>
+            <p id="empty-description">选择采集目录后，点击开始审核。</p>
+          </div>
+          <div id="result-table" class="table-wrap" hidden>
+            <table aria-label="视频审核结果">
+              <thead>
+                <tr>
+                  <th scope="col">视频名称</th>
+                  <th scope="col">审核状态</th>
+                  <th scope="col">审核结论</th>
+                  <th scope="col">视频时长</th>
+                  <th scope="col">审核时间</th>
+                  <th scope="col">存在的问题</th>
+                </tr>
+              </thead>
+              <tbody id="records-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <dialog id="detail-dialog" aria-labelledby="detail-title">
+      <div class="dialog-heading">
+        <div>
+          <h2 id="detail-title">视频详情</h2>
+          <p id="detail-path"></p>
+        </div>
+        <form method="dialog"><button type="submit" class="button button-outline">关闭</button></form>
+      </div>
+      <div id="detail-content" class="dialog-content"></div>
+    </dialog>
+  </body>
+</html>
