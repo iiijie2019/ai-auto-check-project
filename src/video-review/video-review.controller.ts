@@ -1,12 +1,13 @@
 import { Body, ConflictException, Controller, Get, HttpCode, Param, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
 import type { IncomingMessage } from 'node:http';
 import type { ServerResponse } from 'node:http';
+import { LocalRequestGuard } from '../auth/local-request.guard';
 import { exportVideoReviewXlsx } from './video-review.export';
 import { VideoReviewGuard } from './video-review.guard';
 import { VideoReviewService } from './video-review.service';
 
 @Controller('api/video-review')
-@UseGuards(VideoReviewGuard)
+@UseGuards(LocalRequestGuard, VideoReviewGuard)
 export class VideoReviewController {
   constructor(private readonly review: VideoReviewService) {}
 

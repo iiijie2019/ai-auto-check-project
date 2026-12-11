@@ -21,8 +21,8 @@ const CONCLUSION: Record<NonNullable<VideoFile['conclusion']>, string> = {
 
 const COVERAGE: Record<NonNullable<VideoFile['reviewCoverage']>, string> = {
   local_rules: '本机规则检测',
-  vision: '本机规则与 AI 复核',
-  vision_failed: '本机规则检测（AI 复核失败）',
+  vision: '本机规则与 DeepSeek 复核',
+  vision_failed: '本机规则检测（DeepSeek 复核未完成）',
 };
 
 const SEVERITY: Record<VideoIssue['severity'], string> = {
@@ -37,11 +37,25 @@ const SOURCE: Record<VideoIssue['source'], string> = {
   inventory: '机位清点',
 };
 
-const FONT = { name: 'Helvetica Neue', size: 10, color: { argb: 'FF233B50' } };
-const HEADER_ROW = 7;
+const FONT = { name: 'Helvetica Neue', size: 10, color: { argb: 'FF1F2D3D' } };
+const FONT_MUTED = { name: 'Helvetica Neue', size: 10, color: { argb: 'FF64748B' } };
+const BRAND = 'FF21583F';
+const BRAND_DARK = 'FF18452F';
+const BRAND_PALE = 'FFEAF3EA';
+const ROW_ALT = 'FFF7FAF7';
+const BORDER = 'FFDCE5DC';
+const TONE = {
+  good: { bg: 'FFE7F2E9', fg: 'FF1B6B3A' },
+  warn: { bg: 'FFFFF2DC', fg: 'FF9A5B0B' },
+  bad: { bg: 'FFFCE8E4', fg: 'FFB3372C' },
+  info: { bg: 'FFE9F0F7', fg: 'FF2A5B82' },
+};
+const RESULT_HEADER_ROW = 8;
+const ISSUE_HEADER_ROW = 6;
 const FIRST_COLUMN = 2;
 const DURATION_FORMAT = '[h]:mm:ss.0';
 const DATE_FORMAT = 'yyyy-mm-dd hh:mm:ss';
+const PERCENT_FORMAT = '0.0%';
 const SECONDS_PER_DAY = 86_400;
 const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1_000;
 
@@ -49,33 +63,34 @@ interface ReportColumn {
   label: string;
   width: number;
   format?: string;
+  emphasis?: 'status' | 'conclusion' | 'severity' | 'error';
 }
 
 const RESULT_COLUMNS: ReportColumn[] = [
-  { label: '视频名称', width: 28 },
-  { label: '相对路径', width: 36 },
-  { label: '审核时间（北京时间）', width: 24, format: DATE_FORMAT },
-  { label: '审核状态', width: 15 },
-  { label: '视频时长', width: 16, format: DURATION_FORMAT },
-  { label: '存在的问题', width: 35 },
-  { label: '异常时间段', width: 32 },
-  { label: '最长连续异常', width: 16, format: DURATION_FORMAT },
-  { label: '审核结论', width: 15 },
-  { label: '失败原因', width: 32 },
+  { label: '视频名称', width: 24 },
+  { label: '相对路径', width: 30 },
+  { label: '审核时间（北京时间）', width: 23, format: DATE_FORMAT },
+  { label: '审核状态', width: 13, emphasis: 'status' },
+  { label: '视频时长', width: 13, format: DURATION_FORMAT },
+  { label: '存在的问题', width: 26 },
+  { label: '异常时间段', width: 29 },
+  { label: '最长连续异常', width: 14, format: DURATION_FORMAT },
+  { label: '审核结论', width: 14, emphasis: 'conclusion' },
+  { label: '失败原因', width: 30, emphasis: 'error' },
   { label: '检测覆盖范围', width: 24 },
-  { label: '规则预估有效时长', width: 20, format: DURATION_FORMAT },
-  { label: '规则预估有效率', width: 18, format: '0.0%' },
+  { label: '规则预估有效时长', width: 16, format: DURATION_FORMAT },
+  { label: '规则预估有效率', width: 16, format: PERCENT_FORMAT },
 ];
 
 const ISSUE_COLUMNS: ReportColumn[] = [
-  { label: '视频名称', width: 28 },
-  { label: '相对路径', width: 36 },
-  { label: '问题类型', width: 20 },
-  { label: '严重程度', width: 13 },
-  { label: '开始时间', width: 16, format: DURATION_FORMAT },
-  { label: '结束时间', width: 16, format: DURATION_FORMAT },
-  { label: '证据', width: 58 },
-  { label: '发现来源', width: 16 },
+  { label: '视频名称', width: 24 },
+  { label: '相对路径', width: 30 },
+  { label: '问题类型', width: 19 },
+  { label: '严重程度', width: 13, emphasis: 'severity' },
+  { label: '开始时间', width: 13, format: DURATION_FORMAT },
+  { label: '结束时间', width: 13, format: DURATION_FORMAT },
+  { label: '证据', width: 50 },
+  { label: '发现来源', width: 13 },
 ];
 
 function excelDuration(seconds?: number): number | null {
@@ -126,54 +141,73 @@ function countLines(value: string, columnWidth: number): number {
   }, 0);
 }
 
-function createSheet(workbook: Workbook, name: string, columns: ReportColumn[], title: string, context: string): Worksheet {
+function createSheet(workbook: Workbook, name: string, columns: ReportColumn[], title: string, headerRow: number): Worksheet {
   const sheet = workbook.addWorksheet(name, {
-    views: [{ state: 'frozen', xSplit: 3, ySplit: HEADER_ROW, showGridLines: false }],
+    views: [{ state: 'frozen', xSplit: 3, ySplit: headerRow, showGridLines: false }],
     pageSetup: {
       orientation: 'landscape',
       margins: { left: 0.25, right: 0.25, top: 0.25, bottom: 0.25, header: 0, footer: 0 },
       fitToPage: true,
       fitToWidth: 1,
       fitToHeight: 0,
-      printTitlesRow: `1:${HEADER_ROW}`,
+      printTitlesRow: `1:${headerRow}`,
     },
   });
   sheet.getColumn(1).width = 2.83;
   const titleCell = sheet.getCell(2, FIRST_COLUMN);
   titleCell.value = title;
-  titleCell.font = { ...FONT, size: 14, bold: true };
+  titleCell.font = { ...FONT, size: 14, bold: true, color: { argb: BRAND_DARK } };
   titleCell.alignment = { vertical: 'middle' };
-  sheet.getRow(2).height = 21;
+  sheet.getRow(2).height = 22;
+
+  const lastColumn = FIRST_COLUMN + columns.length - 1;
+  for (let column = FIRST_COLUMN; column <= lastColumn; column++) {
+    sheet.getCell(2, column).border = { bottom: { style: 'thin', color: { argb: BRAND } } };
+  }
+
+  const tabLabel = sheet.getCell(3, FIRST_COLUMN);
+  tabLabel.value = name;
+  tabLabel.font = FONT_MUTED;
+  tabLabel.alignment = { vertical: 'middle' };
+
   for (const [index, column] of columns.entries()) {
     const number = FIRST_COLUMN + index;
     sheet.getColumn(number).width = column.width;
-    sheet.getCell(2, number).border = { bottom: { style: 'thin', color: { argb: 'FF9AB3C1' } } };
-    const header = sheet.getCell(HEADER_ROW, number);
+    const header = sheet.getCell(headerRow, number);
     header.value = column.label;
-    header.font = { ...FONT, bold: true };
-    header.alignment = { horizontal: 'center', vertical: 'middle' };
-    header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F2F2' } };
+    header.font = { ...FONT, bold: true, color: { argb: 'FFFFFFFF' } };
+    header.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: BRAND } };
+    header.border = { right: { style: 'thin', color: { argb: 'FFFFFFFF' } } };
   }
-  sheet.getRow(HEADER_ROW).height = 18;
-  const tab = sheet.getCell(3, FIRST_COLUMN);
-  tab.value = name;
-  tab.font = FONT;
-  tab.alignment = { vertical: 'middle' };
-  const note = sheet.getCell(5, FIRST_COLUMN);
-  note.value = context;
-  note.font = { ...FONT, italic: true };
-  note.alignment = { vertical: 'middle' };
+  sheet.getRow(headerRow).height = 28;
   return sheet;
 }
 
-function writeRows(sheet: Worksheet, columns: ReportColumn[], values: CellValue[][]): void {
+function writeNote(sheet: Worksheet, row: number, value: string): void {
+  sheet.mergeCells(row, FIRST_COLUMN, row, FIRST_COLUMN + 1);
+  const note = sheet.getCell(row, FIRST_COLUMN);
+  note.value = value;
+  note.font = { ...FONT_MUTED, italic: true };
+  note.alignment = { vertical: 'middle', wrapText: true };
+  sheet.getRow(row).height = countLines(value, sheet.getColumn(2).width + sheet.getColumn(3).width) * 14;
+}
+
+const EMPHASIS_TONE: Record<'status' | 'conclusion' | 'severity', Record<string, keyof typeof TONE>> = {
+  status: { 审核完成: 'good', 审核失败: 'bad', 审核中: 'info', 排队中: 'info' },
+  conclusion: { 未发现异常: 'good', 需复核: 'warn', 建议重录: 'bad' },
+  severity: { 提示: 'info', 需复核: 'warn', 严重: 'bad' },
+};
+
+function writeRows(sheet: Worksheet, columns: ReportColumn[], values: CellValue[][], headerRow: number): void {
   for (const [index, valuesForRow] of values.entries()) {
-    const row = sheet.getRow(HEADER_ROW + index + 1);
+    const row = sheet.getRow(headerRow + index + 1);
     let lines = 1;
     for (const [columnIndex, column] of columns.entries()) {
       const cell = row.getCell(FIRST_COLUMN + columnIndex);
-      const value = valuesForRow[columnIndex] ?? null;
-      cell.value = typeof value === 'string' ? cleanText(value) || null : value;
+      const raw = valuesForRow[columnIndex] ?? null;
+      const value = typeof raw === 'string' ? cleanText(raw) || null : raw;
+      cell.value = value;
       cell.font = FONT;
       cell.alignment = {
         horizontal: column.format ? 'right' : 'left',
@@ -182,39 +216,74 @@ function writeRows(sheet: Worksheet, columns: ReportColumn[], values: CellValue[
         wrapText: !column.format,
       };
       if (column.format) cell.numFmt = column.format;
-      if (typeof cell.value === 'string') {
-        lines = Math.max(lines, countLines(cell.value, column.width));
+      cell.border = { bottom: { style: 'hair', color: { argb: BORDER } } };
+      if (index % 2 === 1) {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: ROW_ALT } };
+      }
+
+      if (typeof value === 'string') {
+        if (column.emphasis === 'error') {
+          cell.font = { ...FONT, color: { argb: TONE.bad.fg } };
+        } else if (column.emphasis) {
+          const tone = EMPHASIS_TONE[column.emphasis][value];
+          if (tone) {
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: TONE[tone].bg } };
+            cell.font = { ...FONT, bold: true, color: { argb: TONE[tone].fg } };
+          }
+          cell.alignment = { horizontal: 'center', vertical: 'middle' };
+        }
+        lines = Math.max(lines, countLines(value, column.width));
       }
     }
-    row.height = Math.min(400, lines * 14);
+    row.height = Math.min(400, Math.max(14, lines * 14));
   }
   sheet.autoFilter = {
-    from: { row: HEADER_ROW, column: FIRST_COLUMN },
-    to: { row: HEADER_ROW + values.length, column: FIRST_COLUMN + columns.length - 1 },
+    from: { row: headerRow, column: FIRST_COLUMN },
+    to: { row: headerRow + values.length, column: FIRST_COLUMN + columns.length - 1 },
   };
+}
+
+function writeBatchSummary(sheet: Worksheet, batch: VideoBatchSnapshot): void {
+  const { total, completed, failed, skipped, estimatedDurationSeconds, estimatedValidSeconds } = batch.summary;
+  const attention = batch.files.filter((file) =>
+    file.status === 'failed' || file.conclusion === 'review' || file.conclusion === 'rerecord',
+  ).length;
+  const rate = estimatedDurationSeconds > 0 ? estimatedValidSeconds / estimatedDurationSeconds : null;
+  const metrics: Array<{ label: string; value: number | null; format?: string; highlight?: boolean }> = [
+    { label: '视频总数', value: total },
+    { label: '审核完成', value: completed },
+    { label: '审核失败', value: failed, highlight: failed > 0 },
+    { label: '已跳过', value: skipped },
+    { label: '需关注', value: attention, highlight: attention > 0 },
+    { label: '预估有效率', value: rate, format: PERCENT_FORMAT },
+  ];
+
+  for (const [index, metric] of metrics.entries()) {
+    const column = FIRST_COLUMN + index;
+    const label = sheet.getCell(5, column);
+    const value = sheet.getCell(6, column);
+    label.value = metric.label;
+    label.font = { ...FONT, bold: true };
+    label.alignment = { horizontal: 'center', vertical: 'middle' };
+    value.value = metric.value;
+    value.numFmt = metric.format ?? '#,##0';
+    value.font = { ...FONT, bold: true, color: { argb: metric.highlight ? TONE.bad.fg : BRAND_DARK } };
+    value.alignment = { horizontal: 'center', vertical: 'middle' };
+    label.fill = value.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: BRAND_PALE } };
+  }
+  sheet.getRow(5).height = 17;
+  sheet.getRow(6).height = 17;
+  writeNote(sheet, 7, rate === null
+    ? '本批次无可统计的实录时长。'
+    : '有效率按已完成且可读取的视频时长加权。短片的有效时长按 0 计入。');
 }
 
 export async function exportVideoReviewXlsx(batch: VideoBatchSnapshot): Promise<Buffer> {
   const workbook = new Workbook();
-  const { total, completed, failed, skipped, estimatedDurationSeconds, estimatedValidSeconds } = batch.summary;
-  const summary = `共 ${total} 个视频，完成 ${completed} 个，失败 ${failed} 个，跳过 ${skipped} 个。`;
-  const estimate = estimatedDurationSeconds > 0
-    ? `本机规则预估有效率 ${(100 * estimatedValidSeconds / estimatedDurationSeconds).toFixed(1)}%。按已完成且可读取的视频时长加权，短片按 0 有效时长计入。`
-    : '本批次无可统计的实录时长。';
-  const result = createSheet(
-    workbook,
-    '审核结果',
-    RESULT_COLUMNS,
-    '视频预审报告',
-    summary + estimate,
-  );
-  const details = createSheet(
-    workbook,
-    '异常明细',
-    ISSUE_COLUMNS,
-    '视频异常记录',
-    '开始和结束时间以各视频起点为准。',
-  );
+  const result = createSheet(workbook, '审核结果', RESULT_COLUMNS, '视频预审报告', RESULT_HEADER_ROW);
+  writeBatchSummary(result, batch);
+  const details = createSheet(workbook, '异常明细', ISSUE_COLUMNS, '视频异常记录', ISSUE_HEADER_ROW);
+  writeNote(details, 5, '开始和结束时间以各视频起点为准。');
 
   const results: CellValue[][] = [];
   const findings: CellValue[][] = [];
@@ -253,7 +322,7 @@ export async function exportVideoReviewXlsx(batch: VideoBatchSnapshot): Promise<
     }
   }
 
-  writeRows(result, RESULT_COLUMNS, results);
-  writeRows(details, ISSUE_COLUMNS, findings);
+  writeRows(result, RESULT_COLUMNS, results, RESULT_HEADER_ROW);
+  writeRows(details, ISSUE_COLUMNS, findings, ISSUE_HEADER_ROW);
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }

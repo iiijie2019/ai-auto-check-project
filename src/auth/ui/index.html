@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>登录视频审核 · AI Gateway</title>
+    <link rel="stylesheet" href="/login/styles.css">
+    <script src="/login/app.js" defer></script>
+  </head>
+  <body>
+    <main class="login" aria-labelledby="login-title">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">›_</span> AI Gateway</div>
+      <section class="panel">
+        <h1 id="login-title">登录视频审核</h1>
+        <form id="login-form" method="post" action="/api/auth/login">
+          <div class="field">
+            <label for="account">账号</label>
+            <input id="account" name="account" autocomplete="username" inputmode="numeric"
+              autocapitalize="none" spellcheck="false" placeholder="请输入账号" required>
+          </div>
+          <div class="field">
+            <label for="password">密码</label>
+            <input id="password" name="password" type="password" autocomplete="current-password"
+              placeholder="请输入密码" required>
+          </div>
+          <p id="login-error" class="error" role="alert" hidden></p>
+          <button id="login-submit" type="submit">登录</button>
+        </form>
+      </section>
+    </main>
+  </body>
+</html>

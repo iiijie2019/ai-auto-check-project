@@ -4,11 +4,20 @@ import {
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { loadModelConfiguration, ModelProfile } from './llm.config';
+import { DEEPSEEK_PROFILE_ID, loadModelConfiguration, ModelProfile } from './llm.config';
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;
+}
+
+export type VisionContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string; detail: 'high' } };
+
+interface VisionMessage {
+  role: 'user';
+  content: VisionContentPart[];
 }
 
 export interface ChatResult {
@@ -24,6 +33,7 @@ export interface ChatOptions {
   model?: string;
   temperature?: number;
   timeoutMs?: number;
+  maxTokens?: number;
 }
 
 @Injectable()
@@ -64,7 +74,30 @@ export class LlmService {
   }
 
   async chat(messages: ChatMessage[], opts: ChatOptions = {}): Promise<ChatResult> {
-    const profile = this.resolve(opts.model);
+    return this.complete(this.resolve(opts.model), messages, opts);
+  }
+
+  async chatDeepSeekVision(system: string, content: VisionContentPart[]): Promise<ChatResult> {
+    const profile: ModelProfile = {
+      ...this.resolve(DEEPSEEK_PROFILE_ID),
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-flash',
+      thinking: false,
+    };
+    return this.complete(
+      profile,
+      [{ role: 'system', content: system }, { role: 'user', content }],
+      { temperature: 0.1, maxTokens: 900 },
+      'error',
+    );
+  }
+
+  private async complete(
+    profile: ModelProfile,
+    messages: Array<ChatMessage | VisionMessage>,
+    opts: ChatOptions,
+    redirect?: RequestRedirect,
+  ): Promise<ChatResult> {
     const timeoutMs = opts.timeoutMs ?? 60000;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -76,6 +109,7 @@ export class LlmService {
       stream: false,
     };
     if (profile.jsonMode) body.response_format = { type: 'json_object' };
+    if (opts.maxTokens !== undefined) body.max_tokens = opts.maxTokens;
     if (profile.thinking !== undefined) {
       body.thinking = { type: profile.thinking ? 'enabled' : 'disabled' };
     }
@@ -89,6 +123,7 @@ export class LlmService {
         },
         body: JSON.stringify(body),
         signal: controller.signal,
+        redirect,
       });
 
       if (!res.ok) {

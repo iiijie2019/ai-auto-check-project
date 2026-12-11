@@ -30,10 +30,10 @@ const conclusionLabels = {
 };
 const coverageLabels = {
   local_rules: '本机规则检测',
-  vision: '本机规则检测与 AI 画面复核',
-  vision_failed: 'AI 画面复核未完成',
+  vision: '本机规则检测与 DeepSeek 关键帧复核',
+  vision_failed: 'DeepSeek 关键帧复核未完成',
 };
-const sourceLabels = { rule: '本机检测', vision: 'AI 复核', inventory: '机位清点' };
+const sourceLabels = { rule: '本机检测', vision: 'DeepSeek 复核', inventory: '机位清点' };
 const dateFormat = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
@@ -106,6 +106,10 @@ async function request(path, method = 'GET', body, binary = false) {
   } catch {
     throw new Error('无法连接本机视频预审服务。');
   }
+  if (response.status === 401) {
+    window.location.replace('/login/');
+    throw new Error('请重新登录。');
+  }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || payload.code !== 0) {
     const message = Array.isArray(payload.message) ? payload.message.join('；') : payload.message;
@@ -133,6 +137,8 @@ function renderActions() {
   ui['start-review'].disabled = busy || !state.config?.mediaAvailable || !state.files.size || completed;
   setText(ui['start-label'], state.starting && !state.batch ? '正在准备' : busy ? '审核中' : '开始审核');
   ui['export-xlsx'].setAttribute('aria-disabled', String(!completed));
+  ui['export-xlsx'].classList.toggle('button-primary', Boolean(completed));
+  ui['export-xlsx'].classList.toggle('button-outline', !completed);
   if (completed) ui['export-xlsx'].href = endpoint(state.batch, '/xlsx');
   else ui['export-xlsx'].removeAttribute('href');
 }
@@ -153,7 +159,7 @@ function renderCoverage() {
   setPill(ui['media-state'], config.mediaAvailable ? '已就绪' : '不可用', config.mediaAvailable ? 'good' : 'bad');
   setPill(ui['vision-state'], config.visionEnabled ? '已启用' : '未启用', config.visionEnabled ? 'good' : '');
   setText(ui['vision-text'], config.visionEnabled
-    ? config.visionLabel || '本机视觉模型'
+    ? config.visionLabel || 'DeepSeek Flash · 关键帧复核'
     : config.visionLabel?.includes('不可用') ? config.visionLabel : '可先运行本机规则检测');
 }
 
@@ -180,29 +186,43 @@ async function loadConfig() {
 
 function renderProgress() {
   const batch = state.batch;
-  ui['batch-overview'].hidden = !batch;
-  if (!batch) return;
+  const done = batch?.phase === 'completed';
+  const active = isBusy() && !done;
+  const summary = batch?.summary;
+  const total = summary?.total ?? state.files.size;
+  const processed = summary ? summary.completed + summary.failed + summary.skipped : 0;
+  const running = batch?.files.find((file) => file.status === 'running');
+  const queued = batch?.files.find((file) => file.status === 'queued');
 
-  const { total, completed, failed, skipped, issues } = batch.summary;
-  const processed = completed + failed + skipped;
-  const done = batch.phase === 'completed';
-  setText(ui['progress-title'], done ? '批次已结束' : '批次处理进度');
-  setText(ui['progress-count'], processed + ' / ' + total);
+  ui['batch-overview'].dataset.state = done ? 'done' : active ? 'active' : 'idle';
+  setText(ui['progress-title'], done ? '审核结束' : active ? '审核中' : '待审核');
+  ui['progress-count'].hidden = !total;
+  setText(ui['progress-count'], '已处理 ' + processed + ' / ' + total);
+  ui['batch-progress'].hidden = !total || (!active && !done);
   ui['batch-progress'].max = total || 1;
   ui['batch-progress'].value = processed;
-  setText(ui['completed-count'], completed);
-  setText(ui['failed-count'], failed);
-  setText(ui['skipped-count'], skipped);
-  setText(ui['issue-count'], issues);
-  const { estimatedDurationSeconds, estimatedValidSeconds } = batch.summary;
-  const showEstimate = done && estimatedDurationSeconds > 0;
+  ui['batch-summary'].hidden = !summary;
+  if (summary) {
+    setText(ui['completed-count'], summary.completed);
+    setText(ui['failed-count'], summary.failed);
+    setText(ui['skipped-count'], summary.skipped);
+    setText(ui['issue-count'], summary.issues);
+  }
+  const showEstimate = done && summary.estimatedDurationSeconds > 0;
   ui['estimated-rate-summary'].hidden = !showEstimate;
   if (showEstimate) {
-    setText(ui['estimated-rate'], (100 * estimatedValidSeconds / estimatedDurationSeconds).toFixed(1) + '%');
+    setText(ui['estimated-rate'], (100 * summary.estimatedValidSeconds / summary.estimatedDurationSeconds).toFixed(1) + '%');
   }
-  setText(ui['result-caption'], done ? '可查看每个视频的详情或下载审核报告。' : '处理完成后可下载 XLSX 报告。');
-  setText(ui['transfer-caption'], state.transfer ? '正在读取到本机分析服务 · ' + state.transfer : '');
-  ui['transfer-caption'].hidden = !state.transfer;
+
+  let activity = '';
+  if (active) {
+    if (state.transfer) activity = '正在读取 · ' + state.transfer;
+    else if (running) activity = '正在审核 · ' + running.name;
+    else if (queued) activity = '排队待审 · ' + queued.name;
+    else activity = batch ? '等待下一段视频…' : '正在准备本批次…';
+  }
+  setText(ui['transfer-caption'], activity);
+  ui['transfer-caption'].hidden = !activity;
 }
 
 function cell(label, child) {
@@ -222,6 +242,8 @@ function issueSummary(file) {
 
 function recordRow(file) {
   const row = element('tr');
+  const result = file.status === 'failed' ? 'failed' : (file.conclusion || '');
+  if (result) row.dataset.result = result;
   const detailLink = element('button', 'detail-link', file.name);
   detailLink.type = 'button';
   detailLink.setAttribute('aria-label', '查看视频详情 ' + file.path);
@@ -354,8 +376,8 @@ async function waitForScan(batchId, fileId) {
 
 async function transferFiles(batch) {
   const files = batch.files.filter((file) => file.status === 'awaiting_file');
-  for (const [index, file] of files.entries()) {
-    state.transfer = index + 1 + ' / ' + files.length + ' · ' + file.name;
+  for (const file of files) {
+    state.transfer = file.name;
     renderProgress();
     try {
       const selected = state.files.get(file.path);
@@ -380,6 +402,7 @@ async function startBatch() {
   if (isBusy() || !state.config?.mediaAvailable || !state.files.size) return;
   state.starting = true;
   showNotice();
+  renderProgress();
   renderActions();
   try {
     const files = [...state.files].map(([path, file]) => ({ path, size: file.size }));
@@ -391,10 +414,21 @@ async function startBatch() {
     showNotice(error.message);
   } finally {
     state.starting = false;
+    renderProgress();
     renderActions();
   }
 }
 
+ui.logout.addEventListener('click', async () => {
+  ui.logout.disabled = true;
+  try {
+    await request('/api/auth/logout', 'POST');
+    window.location.replace('/login/');
+  } catch (error) {
+    showNotice(error.message);
+    ui.logout.disabled = false;
+  }
+});
 ui['choose-folder'].addEventListener('click', () => ui['folder-picker'].click());
 ui['folder-picker'].addEventListener('change', (event) => {
   if (isBusy()) return;
@@ -418,7 +452,6 @@ ui['folder-picker'].addEventListener('change', (event) => {
   state.pendingErrors.clear();
   ui['result-filter'].value = 'all';
   showNotice();
-  setText(ui['result-caption'], '批次完成后可下载 XLSX 报告。');
   renderFolder();
   renderProgress();
   renderRecords();

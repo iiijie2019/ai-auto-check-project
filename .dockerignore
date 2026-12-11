@@ -1,0 +1,15 @@
+.git
+.idea
+.vscode
+.DS_Store
+.env*
+.npmrc
+*.pem
+*.key
+node_modules
+dist
+data
+logs
+coverage
+docs
+*.log
