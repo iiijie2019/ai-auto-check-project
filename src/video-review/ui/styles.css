@@ -33,7 +33,11 @@ button, select { font: inherit; }
 .topbar { background: var(--paper); border-bottom: 1px solid var(--line); }
 .topbar-inner { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 62px; }
 .brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font-size: 17px; font-weight: 750; letter-spacing: -.045em; white-space: nowrap; }
-.brand-mark { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; color: #fff; background: var(--green); font: 700 18px/1 ui-monospace, monospace; }
+.brand-mark { width: 32px; height: 32px; }
+#key-settings { color: var(--orange); background: var(--orange-pale); border-color: #ecd3b3; }
+#key-settings[data-configured="true"] { color: var(--green); background: var(--green-pale); border-color: #c6ddcc; }
+#key-settings:hover { border-color: currentColor; }
+#key-settings[data-configured="true"] .key-missing, #key-settings[data-configured="false"] .key-ready { display: none; }
 .topbar nav { display: flex; align-items: center; gap: 8px; }
 .topbar nav a { padding: 8px 12px; border-radius: 7px; text-decoration: none; white-space: nowrap; color: var(--muted); font-size: 13px; font-weight: 650; }
 .topbar nav a:hover { background: var(--field); color: var(--green); }
@@ -166,6 +170,22 @@ td[data-label="视频时长"] { white-space: nowrap; }
 
 dialog { width: min(640px, 100% - 24px); max-height: calc(100dvh - 24px); padding: 0; border: 1px solid var(--line); border-radius: 14px; color: var(--ink); background: var(--paper); box-shadow: 0 14px 48px #18271f22; }
 dialog::backdrop { background: #18271f75; }
+#key-success { position: fixed; z-index: 1; bottom: 28px; left: 50%; transform: translateX(-50%); padding: 10px 18px; border-radius: 10px; background: var(--green-dark); color: white; white-space: nowrap; }
+#key-dialog { width: min(448px, 100% - 28px); }
+#key-form { padding: 24px; }
+#key-title { font-size: 20px; }
+#key-form p { margin-top: 9px; color: var(--muted); font-size: 13px; line-height: 1.65; }
+#key-form label { display: block; margin: 20px 0 7px; font-size: 13px; font-weight: 650; }
+.key-field { display: flex; align-items: center; border: 1px solid #b9cfbe; border-radius: 8px; }
+.key-field:focus-within { border-color: var(--green); box-shadow: 0 0 0 3px var(--green-pale); }
+.key-field input { flex: 1; min-width: 0; padding: 11px 0 11px 12px; color: var(--ink); background: transparent; border: 0; outline: none; font: 14px/1.5 ui-monospace, monospace; }
+#saved-key-row .key-field { background: var(--field); border-color: var(--line); }
+.key-toggle { display: grid; place-items: center; border: 0; border-radius: 6px; margin: 3px; width: 36px; height: 36px; background: transparent; color: var(--muted); cursor: pointer; }
+.key-toggle:hover { background: var(--green-pale); color: var(--green); }
+.key-toggle svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+.key-toggle:not([data-visible="true"]) .eye-slash { display: none; }
+#key-form .failure { color: var(--red); }
+.key-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 24px; }
 .dialog-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px 18px; border-bottom: 1px solid var(--line); }
 .dialog-heading div { min-width: 0; overflow-wrap: anywhere; }
 .dialog-heading p { margin-top: 3px; }
@@ -199,7 +219,7 @@ dialog::backdrop { background: #18271f75; }
   .topbar nav { gap: 3px; }
   .topbar nav a { padding: 6px 7px; font-size: 11px; }
   .brand { gap: 6px; font-size: 14px; }
-  .brand-mark { width: 26px; height: 26px; border-radius: 7px; font-size: 15px; }
+  .brand-mark { width: 26px; height: 26px; }
   .table-wrap { overflow: visible; }
   table, tbody { display: block; }
   thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

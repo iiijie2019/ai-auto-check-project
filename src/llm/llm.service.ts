@@ -40,7 +40,17 @@ export interface ChatOptions {
 @Injectable()
 export class LlmService {
   private readonly logger = new Logger(LlmService.name);
-  private readonly config = loadModelConfiguration();
+  private config = loadModelConfiguration();
+
+  setDeepSeekKey(apiKey: string): void {
+    process.env.DEEPSEEK_API_KEY = apiKey;
+    // Rebuild the profiles as well as the default model on first configuration.
+    this.config = loadModelConfiguration();
+  }
+
+  getDeepSeekKey(): string {
+    return this.config.profiles.find((profile) => profile.id === DEEPSEEK_PROFILE_ID)?.apiKey ?? '';
+  }
 
   listModels() {
     return {

@@ -5,6 +5,8 @@ const batchStorageKey = 'video-review:last-batch';
 const uploadPauseKey = 'video-review:upload-pause';
 const state = {
   config: null,
+  savingKey: false,
+  promptedForKey: false,
   files: new Map(),
   chunks: [],
   folder: '',
@@ -253,6 +255,8 @@ function renderActions() {
   const pendingRestore = Boolean(state.resumeId && !batch);
   const finished = batch && (pause || ['completed', 'stopped'].includes(batch.phase));
   const working = state.starting || state.restoring || state.stopping;
+  ui['key-settings'].hidden = !state.config?.desktopSession;
+  ui['key-settings'].disabled = state.savingKey;
   const stoppable = canStopBatch(batch);
   ui['choose-folder'].disabled = !canChooseFolder();
   setText(ui['choose-folder'], continuation ? '选择原文件夹' : '选择文件夹');
@@ -322,6 +326,9 @@ function renderFolder() {
 function renderCoverage() {
   const { config } = state;
   if (!config) return;
+  ui['key-settings'].dataset.configured = String(config.visionEnabled);
+  ui['key-settings'].title = config.visionEnabled ? '查看或更换 DeepSeek 密钥' : '配置 DeepSeek 密钥';
+  setText(ui['key-state'], config.visionEnabled ? '密钥已配置' : '密钥未配置');
   const legacy = isLegacyServer();
   setPill(ui['media-state'], config.mediaAvailable ? '已就绪' : '不可用', config.mediaAvailable ? 'good' : 'bad');
   setPill(ui['vision-state'], legacy ? '旧版' : config.visionEnabled ? '已启用' : '未启用',
@@ -331,11 +338,120 @@ function renderCoverage() {
     : config.visionLabel?.includes('不可用') ? config.visionLabel : '当前仅检查目录、文件和视频解码');
 }
 
+function keyFeedback(message, failed = false) {
+  const feedback = ui['key-feedback'];
+  feedback.classList.toggle('failure', failed);
+  setText(feedback, message);
+  feedback.hidden = !message;
+}
+
+let keySuccessTimer;
+let revealRequest;
+const keyUpdates = typeof BroadcastChannel === 'function' ? new BroadcastChannel('video-review:key') : null;
+
+function setKeyVisible(button, visible) {
+  const saved = button === ui['show-saved-key'];
+  const label = (visible ? '隐藏' : '显示') + (saved ? '当前密钥' : '输入的密钥');
+  button.dataset.visible = String(visible);
+  button.setAttribute('aria-label', label);
+  button.title = label;
+  if (!saved) ui['deepseek-key'].type = visible ? 'text' : 'password';
+  else if (!visible) ui['saved-key'].value = '';
+}
+
+function maskKeys() {
+  revealRequest?.abort();
+  setKeyVisible(ui['show-saved-key'], false);
+  setKeyVisible(ui['show-input-key'], false);
+}
+
+function closeKeySettings() {
+  maskKeys();
+  ui['deepseek-key'].value = '';
+  ui['key-dialog'].close();
+}
+
+async function toggleSavedKey() {
+  const button = ui['show-saved-key'];
+  if (button.dataset.visible === 'true') {
+    setKeyVisible(button, false);
+    return;
+  }
+  const controller = new AbortController();
+  revealRequest = controller;
+  button.disabled = true;
+  keyFeedback('');
+  try {
+    const { apiKey } = await request(apiRoot + '/settings/deepseek/reveal', 'POST',
+      { session: state.config.desktopSession }, false, AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]));
+    if (controller.signal.aborted || !ui['key-dialog'].open) return;
+    ui['saved-key'].value = apiKey;
+    setKeyVisible(button, true);
+  } catch (error) {
+    if (!controller.signal.aborted) keyFeedback(error.message, true);
+  } finally {
+    revealRequest = null;
+    button.disabled = false;
+  }
+}
+
+function renderKeyForm() {
+  const configured = state.config.visionEnabled;
+  setText(ui['key-title'], configured ? '管理 DeepSeek 密钥' : '配置 DeepSeek 密钥');
+  ui['saved-key-row'].hidden = !configured;
+  setText(ui['key-input-label'], configured ? '新密钥' : 'DeepSeek API Key');
+  ui['deepseek-key'].placeholder = configured ? '粘贴新密钥以更换' : '粘贴 API Key';
+  setText(ui['key-cancel'], configured ? '取消' : '稍后设置');
+  setText(ui['key-save'], configured ? '更新密钥' : '保存密钥');
+}
+
+function openKeySettings() {
+  if (!state.config?.desktopSession || ui['key-dialog'].open) return;
+  if (location.hash === '#settings') history.replaceState(null, '', location.pathname + location.search);
+  state.promptedForKey = true;
+  renderKeyForm();
+  ui['key-save'].disabled = true;
+  ui['deepseek-key'].value = '';
+  maskKeys();
+  keyFeedback('');
+  ui['key-dialog'].showModal();
+}
+
+async function saveKey(event) {
+  event.preventDefault();
+  if (state.savingKey) return;
+  const input = ui['deepseek-key'];
+  const session = state.config.desktopSession;
+  state.savingKey = true;
+  maskKeys();
+  input.disabled = ui['key-cancel'].disabled = ui['key-save'].disabled = true;
+  keyFeedback('正在保存密钥…');
+  try {
+    const vision = await request(apiRoot + '/settings/deepseek', 'PUT', { session, apiKey: input.value.trim() });
+    Object.assign(state.config, vision);
+    renderCoverage();
+    closeKeySettings();
+    keyUpdates?.postMessage('saved');
+    ui['key-success'].hidden = false;
+    window.clearTimeout(keySuccessTimer);
+    keySuccessTimer = window.setTimeout(() => { ui['key-success'].hidden = true; }, 2400);
+  } catch (error) {
+    keyFeedback(error.message, true);
+  } finally {
+    state.savingKey = false;
+    input.disabled = ui['key-cancel'].disabled = ui['key-save'].disabled = false;
+    renderActions();
+  }
+}
+
 async function loadConfig() {
   ui['retry-config'].disabled = true;
   try {
     state.config = await request(apiRoot + '/config');
     renderCoverage();
+    if (location.hash === '#settings' || (!state.config.visionEnabled && !state.promptedForKey)) {
+      openKeySettings();
+    }
     if (!state.config.mediaAvailable && !isLegacyServer()) {
       showNotice((state.config.mediaError || '服务端视频读取与抽帧暂不可用。') + '仍可清点辅助机位文件。', 'config');
     } else if (state.notice === 'config') {
@@ -696,6 +812,11 @@ async function transferFiles(batch) {
 
 async function startBatch() {
   if (isLegacyServer() || ui['start-review'].disabled) return;
+  if (state.config.desktopSession && !state.config.visionEnabled &&
+      [...state.files].some(([path, file]) => isPrimaryPath(path) && file.size > 0)) {
+    openKeySettings();
+    return;
+  }
   state.starting = true;
   showNotice();
   renderProgress();
@@ -764,6 +885,38 @@ function resetBatch() {
   ui['chunk-inventory'].open = false;
 }
 
+// The Start menu can open settings in a second tab. Never broadcast the key.
+keyUpdates?.addEventListener('message', async ({ data }) => {
+  if (data !== 'saved' || !state.config?.desktopSession || state.savingKey) return;
+  maskKeys();
+  if (state.config.visionEnabled) return;
+  await loadConfig();
+  if (ui['key-dialog'].open && state.config?.visionEnabled) {
+    if (ui['deepseek-key'].value) renderKeyForm();
+    else closeKeySettings();
+  }
+});
+ui['key-settings'].addEventListener('click', openKeySettings);
+ui['show-saved-key'].addEventListener('click', toggleSavedKey);
+ui['show-input-key'].addEventListener('click', () => {
+  setKeyVisible(ui['show-input-key'], ui['deepseek-key'].type === 'password');
+});
+ui['deepseek-key'].addEventListener('input', () => {
+  ui['key-save'].disabled = !ui['deepseek-key'].value.trim();
+  keyFeedback('');
+});
+ui['key-form'].addEventListener('submit', saveKey);
+ui['key-cancel'].addEventListener('click', closeKeySettings);
+ui['key-dialog'].addEventListener('cancel', (event) => {
+  event.preventDefault();
+  if (!state.savingKey) closeKeySettings();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && ui['key-dialog'].open) maskKeys();
+});
+window.addEventListener('hashchange', () => {
+  if (location.hash === '#settings') openKeySettings();
+});
 ui['choose-folder'].addEventListener('click', () => ui['folder-picker'].click());
 ui['folder-picker'].addEventListener('change', (event) => {
   if (!canChooseFolder()) return;

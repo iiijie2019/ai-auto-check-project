@@ -1,18 +1,49 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
+import {
+  Body, ConflictException, Controller, ForbiddenException, Get, HttpCode, Param, Post, Put, Req, Res, UseGuards,
+} from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { ServerResponse } from 'node:http';
 import { LocalRequestGuard } from '../auth/local-request.guard';
+import { LlmService } from '../llm/llm.service';
+import { saveDeepSeekKey } from './desktop-settings';
 import { exportVideoReviewXlsx } from './video-review.export';
 import { VideoReviewService } from './video-review.service';
 
 @Controller('api/video-review')
 @UseGuards(LocalRequestGuard)
 export class VideoReviewController {
-  constructor(private readonly review: VideoReviewService) {}
+  private readonly desktopSession = process.env.VIDEO_REVIEW_DESKTOP === '1' && process.env.HOST === '127.0.0.1'
+    ? randomUUID() : undefined;
+  constructor(private readonly review: VideoReviewService, private readonly llm: LlmService) {}
 
   @Get('config')
   async config() {
-    return { code: 0, data: await this.review.config() };
+    return { code: 0, data: { ...await this.review.config(), desktopSession: this.desktopSession } };
+  }
+
+  private requireDesktopSession(request: IncomingMessage, session: unknown): void {
+    if (!this.desktopSession || request.headers.origin !== 'http://' + request.headers.host) {
+      throw new ForbiddenException('请在本机应用页面管理密钥。');
+    }
+    if (session !== this.desktopSession) {
+      throw new ConflictException('服务已重启，请刷新页面后重试。');
+    }
+  }
+
+  @Put('settings/deepseek')
+  saveKey(@Req() request: IncomingMessage, @Body('session') session: unknown, @Body('apiKey') apiKey: unknown) {
+    this.requireDesktopSession(request, session);
+    const savedKey = saveDeepSeekKey(apiKey);
+    this.llm.setDeepSeekKey(savedKey);
+    return { code: 0, data: this.review.visionInfo() };
+  }
+
+  @Post('settings/deepseek/reveal')
+  @HttpCode(200)
+  revealKey(@Req() request: IncomingMessage, @Body('session') session: unknown) {
+    this.requireDesktopSession(request, session);
+    return { code: 0, data: { apiKey: this.llm.getDeepSeekKey() } };
   }
 
   @Post('batches')

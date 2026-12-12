@@ -1,12 +1,16 @@
 const { spawn, execFile } = require('node:child_process');
 const { randomBytes, createHash } = require('node:crypto');
+const { once } = require('node:events');
 const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const installDir = __dirname;
-const dataDir = path.join(process.env.LOCALAPPDATA, 'VideoReview');
+const entry = path.join(installDir, 'app', 'dist', 'main.js');
+const dataDir = fs.existsSync(path.join(installDir, 'portable.flag'))
+  ? path.join(installDir, 'userdata')
+  : path.join(process.env.LOCALAPPDATA, 'VideoReview');
 const configFile = path.join(dataDir, '.env');
 const stateFile = path.join(dataDir, 'port');
 const tokenFile = path.join(dataDir, 'launcher-token');
@@ -14,12 +18,41 @@ const logFile = path.join(dataDir, 'startup.log');
 const tempDir = path.join(dataDir, 'temp');
 const pipe = '\\\\.\\pipe\\VideoReview-' + createHash('sha256').update(dataDir.toLowerCase()).digest('hex').slice(0, 32);
 const ports = Array.from({ length: 11 }, (_, index) => 3030 + index);
-const system32 = path.join(process.env.SystemRoot, 'System32');
+
+function isPort(value) {
+  return Number.isInteger(value) && value >= 1024 && value <= 65535;
+}
+
+function log(message) {
+  fs.appendFileSync(logFile, `[${new Date().toISOString()}] ${message}\r\n`);
+}
+
+function serviceEnv(port) {
+  const env = { ...process.env };
+  // The desktop user's saved key must take precedence over inherited variables.
+  for (const name of Object.keys(env)) {
+    if (name.toUpperCase() === 'DEEPSEEK_API_KEY') delete env[name];
+  }
+  return {
+    ...env,
+    NODE_ENV: 'production',
+    HOST: '127.0.0.1',
+    PORT: String(port),
+    VIDEO_REVIEW_DESKTOP: '1',
+    VIDEO_REVIEW_CONCURRENCY: '3',
+    LOG_DIR: path.join(dataDir, 'logs'),
+    WORKBENCH_DATA_FILE: path.join(dataDir, 'data', 'prompt-workbench.json'),
+    VIDEO_FFMPEG_PATH: path.join(installDir, 'ffmpeg', 'ffmpeg.exe'),
+    VIDEO_FFPROBE_PATH: path.join(installDir, 'ffmpeg', 'ffprobe.exe'),
+    TEMP: tempDir,
+    TMP: tempDir,
+  };
+}
 
 function initialize() {
   fs.mkdirSync(tempDir, { recursive: true });
   try {
-    fs.writeFileSync(configFile, 'DEEPSEEK_API_KEY=\r\nVIDEO_REVIEW_CONCURRENCY=3\r\n', { flag: 'wx' });
+    fs.writeFileSync(configFile, 'DEEPSEEK_API_KEY=\r\n', { flag: 'wx', mode: 0o600 });
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
   }
@@ -48,13 +81,17 @@ function request(command) {
 
 async function freePort() {
   const preferred = fs.existsSync(stateFile) ? Number(fs.readFileSync(stateFile, 'utf8')) : 0;
-  for (const port of [...new Set([preferred, ...ports])].filter((candidate) => ports.includes(candidate))) {
+  // Ask Windows for a free port if the entire preferred range is reserved.
+  for (const port of new Set([...(isPort(preferred) ? [preferred] : []), ...ports, 0])) {
     const available = await new Promise((resolve) => {
       const tester = net.createServer();
-      tester.once('error', () => resolve(false));
-      tester.listen(port, '127.0.0.1', () => tester.close(() => resolve(true)));
+      tester.once('error', () => resolve(0));
+      tester.listen(port, '127.0.0.1', () => {
+        const selected = tester.address().port;
+        tester.close(() => resolve(selected));
+      });
     });
-    if (available) return port;
+    if (available) return available;
   }
   throw new Error('No free loopback port for Video Review.');
 }
@@ -66,6 +103,13 @@ function spawnWithLog(program, args, options) {
   } finally {
     fs.closeSync(log);
   }
+}
+
+function startService(port, foreground = false) {
+  const options = { cwd: dataDir, env: serviceEnv(port) };
+  return foreground
+    ? spawn(process.execPath, [entry], { ...options, stdio: 'inherit' })
+    : spawnWithLog(process.execPath, [entry], options);
 }
 
 async function supervise() {
@@ -85,7 +129,7 @@ async function supervise() {
       if (message.trim() === 'stop ' + token) {
         stopping = true;
         if (child?.pid) {
-          execFile(path.join(system32, 'taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {
+          execFile(path.join(process.env.SystemRoot, 'System32', 'taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {
             socket.end('stopped\n');
             server.close();
           });
@@ -106,87 +150,85 @@ async function supervise() {
   try {
     port = await freePort();
     if (stopping) return;
-    child = spawnWithLog(process.execPath, [path.join(installDir, 'app', 'dist', 'main.js')], {
-      cwd: dataDir,
-      env: {
-        ...process.env,
-        NODE_ENV: 'production',
-        HOST: '127.0.0.1',
-        PORT: String(port),
-        LOG_DIR: path.join(dataDir, 'logs'),
-        WORKBENCH_DATA_FILE: path.join(dataDir, 'data', 'prompt-workbench.json'),
-        VIDEO_FFMPEG_PATH: path.join(installDir, 'ffmpeg', 'ffmpeg.exe'),
-        VIDEO_FFPROBE_PATH: path.join(installDir, 'ffmpeg', 'ffprobe.exe'),
-        TEMP: tempDir,
-        TMP: tempDir,
-      },
-    });
+    fs.writeFileSync(stateFile, String(port));
+    log(`Starting ${entry} on 127.0.0.1:${port}`);
+    child = startService(port);
     child.once('error', (error) => {
-      fs.appendFileSync(logFile, String(error) + '\n');
+      log(error);
       server.close();
     });
-    child.once('exit', () => {
-      if (!stopping) server.close();
+    child.once('exit', (code, signal) => {
+      if (stopping) return;
+      log(`Service exited unexpectedly (code=${code}, signal=${signal})`);
+      server.close();
     });
-    fs.writeFileSync(stateFile, String(port));
   } catch (error) {
     server.close();
     throw error;
   }
 }
 
-function open(program, args) {
-  const child = spawn(path.join(system32, program), args, {
-    detached: true,
-    windowsHide: true,
-    stdio: 'ignore',
-  });
-  child.unref();
-}
-
 async function ready() {
-  for (let attempt = 0; attempt < 60; attempt++) {
+  const deadline = Date.now() + 45000;
+  let lastError = 'No response from the service supervisor';
+  while (Date.now() < deadline) {
     const port = Number(await request('status'));
-    if (ports.includes(port)) {
+    if (isPort(port)) {
       const url = 'http://127.0.0.1:' + port;
       try {
-        const response = await fetch(url + '/api/video-review/config', { signal: AbortSignal.timeout(1500) });
+        // The config endpoint checks both media executables with a 5 s timeout.
+        const response = await fetch(url + '/api/video-review/config', { signal: AbortSignal.timeout(7000) });
         const result = await response.json();
-        if (response.ok && result.code === 0) return { url, config: result.data };
-      } catch {
-        // The HTTP server may still be starting.
+        if (response.ok && result.code === 0) return port;
+        lastError = `${url} returned HTTP ${response.status} (code=${result.code})`;
+      } catch (error) {
+        lastError = `${url} ${error.cause || error}`;
       }
     }
     await delay(300);
   }
-  throw new Error('The local review service did not start.');
+  throw new Error('Service startup timed out. ' + lastError);
 }
 
 async function main() {
   const command = process.argv[2];
+  process.chdir(installDir);
   if (command === '--stop' && !fs.existsSync(tokenFile)) return;
   initialize();
   if (command === '--serve') return supervise();
+  // A foreground fallback, independent of NSIS, named pipes and detached processes.
+  if (command === '--console') {
+    const port = await freePort();
+    console.log(`请在浏览器打开 http://127.0.0.1:${port}/video-review/\n请保持此窗口打开，按 Ctrl+C 停止服务。`);
+    const [code] = await once(startService(port, true), 'exit');
+    process.exitCode = code ?? 1;
+    return;
+  }
   if (command === '--stop' || command === '--restart') {
     const status = await request('status');
     if (status && await request('stop') !== 'stopped') throw new Error('Could not stop Video Review.');
     if (command === '--stop') return;
     for (let attempt = 0; attempt < 20 && await request('status'); attempt++) await delay(100);
   }
-  if (command === '--settings') {
-    open('notepad.exe', [configFile]);
-    return;
-  }
+  fs.accessSync(entry, fs.constants.R_OK);
+  log(`Launching from ${installDir} with ${process.execPath}`);
   if (!(await request('status'))) {
-    const child = spawnWithLog(process.execPath, [__filename, '--serve'], { detached: true });
+    const child = spawnWithLog(process.execPath, [__filename, '--serve'], { cwd: installDir, detached: true });
+    await once(child, 'spawn');
     child.unref();
   }
-  const { url, config } = await ready();
-  open('explorer.exe', [url + '/video-review/']);
-  if (!config.visionEnabled) open('notepad.exe', [configFile]);
+  const port = await ready();
+  log(`Ready at http://127.0.0.1:${port}/video-review/`);
+  // launcher.nsi opens the URL via the Windows default HTTP handler.
+  process.stdout.write(String(port));
 }
 
 main().catch((error) => {
-  if (fs.existsSync(dataDir)) fs.appendFileSync(logFile, String(error) + '\n');
+  console.error(error.message);
+  try {
+    log(error.stack || error);
+  } catch (logError) {
+    console.error(logError.message);
+  }
   process.exitCode = 1;
 });

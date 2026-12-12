@@ -33,6 +33,7 @@ fetch_asset() {
 }
 
 command -v makensis >/dev/null || { printf 'Install NSIS (makensis) first.\n' >&2; exit 1; }
+command -v zip >/dev/null || { printf 'Install zip first.\n' >&2; exit 1; }
 node_version="22.24.0"
 fetch_asset node-win-x64.zip "https://nodejs.org/dist/v$node_version/node-v$node_version-win-x64.zip" \
   4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366
@@ -88,7 +89,7 @@ esac
 if [[ "${VIDEO_REVIEW_SKIP_BUILD:-0}" != 1 ]]; then
   (cd "$project_dir" && npm run build)
 fi
-for required in dist/main.js dist/video-review/ui/index.html dist/video-review/ui/app.js; do
+for required in dist/main.js dist/video-review/ui/index.html dist/video-review/ui/app.js dist/video-review/ui/video-review.svg; do
   [[ -f "$project_dir/$required" ]] || { printf 'Missing build file %s\n' "$required" >&2; exit 1; }
 done
 cp -R "$project_dir/dist" "$payload/app/"
@@ -106,9 +107,22 @@ if [[ -s "$work_dir/native-modules.txt" ]]; then
 fi
 
 cp "$scripts_dir/launch.cjs" "$payload/"
+cp "$scripts_dir/VideoReview.ico" "$payload/"
+sed 's/$/'$'\r/' "$scripts_dir/Start.cmd" > "$payload/Start.cmd"
 { printf '\357\273\277'; sed 's/$/'$'\r/' "$scripts_dir/使用说明.txt"; } > "$payload/使用说明.txt"
 makensis -V3 "-DOUTPUT=$payload/VideoReview.exe" "$scripts_dir/launcher.nsi"
 makensis -V3 "-DOUTPUT=$work_dir/VideoReview-Setup-x64.exe" "-DPAYLOAD=$payload" "$scripts_dir/install.nsi"
-cp "$work_dir/VideoReview-Setup-x64.exe" "$output_dir/VideoReview-Setup-x64.exe"
-(cd "$output_dir" && checksum VideoReview-Setup-x64.exe > SHA256SUMS.txt)
+
+# Only the portable archive keeps user data next to the executable.
+touch "$payload/portable.flag"
+printf '@echo off\r\n"%%~dp0VideoReview.exe" --restart\r\n' > "$payload/Restart.cmd"
+printf '@echo off\r\n"%%~dp0VideoReview.exe" --stop\r\n' > "$payload/Stop.cmd"
+mv "$payload" "$work_dir/VideoReview"
+(cd "$work_dir" && zip -qr VideoReview-Portable-x64.zip VideoReview)
+cp "$work_dir/VideoReview-Setup-x64.exe" "$work_dir/VideoReview-Portable-x64.zip" "$output_dir/"
+(cd "$output_dir" && {
+  checksum VideoReview-Setup-x64.exe
+  checksum VideoReview-Portable-x64.zip
+} > SHA256SUMS.txt)
 printf 'Windows x64 installer: %s/VideoReview-Setup-x64.exe\n' "$output_dir"
+printf 'Windows x64 portable: %s/VideoReview-Portable-x64.zip\n' "$output_dir"

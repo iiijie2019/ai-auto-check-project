@@ -115,9 +115,13 @@ export class VideoReviewService {
     private readonly vision: VideoVisionService,
   ) {}
 
+  visionInfo() {
+    return this.vision.info();
+  }
+
   async config() {
     const config = {
-      ...await this.vision.info(),
+      ...this.visionInfo(),
       reviewConcurrency: this.concurrency,
       auxiliaryCameraMode: 'inventory_only' as const,
     };

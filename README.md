@@ -26,7 +26,7 @@ docker compose up -d --build
 
 ## 在 Mac 上打包 Windows x64 安装程序
 
-打包机需要 Node.js、pnpm 和 NSIS（`makensis`）。首次使用时在项目根目录运行 `pnpm install`，若缺少 NSIS，可用 `brew install nsis` 安装。
+打包机需要 Node.js、pnpm、`zip` 和 NSIS（`makensis`）。首次使用时在项目根目录运行 `pnpm install`，若缺少 NSIS，可用 `brew install nsis` 安装。
 
 要将安装包直接生成到桌面，在项目根目录运行以下命令。脚本会自动编译当前代码。
 
@@ -34,9 +34,14 @@ docker compose up -d --build
 pnpm package:windows "$HOME/Desktop/VideoReview-Windows-x64"
 ```
 
-省略输出目录时，`pnpm package:windows` 会将 `VideoReview-Setup-x64.exe` 和 `SHA256SUMS.txt` 写入项目的 `release/windows-x64/`。重复打包会更新指定目录中的同名文件。
+省略输出目录时，`pnpm package:windows` 会将安装包、免安装 ZIP 和 `SHA256SUMS.txt` 写入项目的 `release/windows-x64/`。重复打包会更新指定目录中的同名文件。
 
-Windows 10/11 x64 用户只需复制并双击安装包。安装包内含 Node.js、FFmpeg 和 ffprobe。首次打开「视频预审」时，在记事本的 `DEEPSEEK_API_KEY=` 后填写密钥并保存，再从开始菜单运行「重启预审」。也可在开始菜单搜索「配置 AI 密钥」。覆盖安装前请先导出已有结果，升级会停止旧服务并保留密钥配置。
+两个版本都适用于 Windows 10/11 x64，内含 Node.js、FFmpeg 和 ffprobe，同时审核数固定为 3。首次使用时，在浏览器弹窗填写 DeepSeek API Key，点击「保存密钥」。右上角的「密钥未配置」会变成「密钥已配置」。点击这个按钮可查看或更换密钥，点击输入框旁的眼睛可显示或隐藏密钥。保存后新请求立即使用新密钥，无需重启，已有批次和结果会保留。
+
+- 安装版 `VideoReview-Setup-x64.exe` 默认装到 `%LOCALAPPDATA%\Programs\VideoReview`，配置和日志保存在 `%LOCALAPPDATA%\VideoReview`。从开始菜单运行「配置 AI 密钥」或「重启预审」。覆盖安装前请先导出已有结果，升级会停止旧服务并保留密钥配置。
+- 免安装版 `VideoReview-Portable-x64.zip` 完整解压到可写目录后运行 `VideoReview.exe`，例如 `D:\VideoReview\VideoReview.exe`。请保留 `portable.flag`。配置和日志在旁边的 `userdata` 中，独立于安装版。双击 `Restart.cmd` 重启，移动文件夹前先运行 `Stop.cmd`。
+
+启动异常时可查看数据目录中的 `startup.log`。也可以双击程序目录下的 `Start.cmd`，按命令窗口提示访问本机地址。这种方式直接运行前台服务，关闭窗口即停止。修改配置后重新运行即可。
 
 ## 本机 API 开发
 

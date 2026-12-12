@@ -5,13 +5,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
     <title>视频预审 · AI Gateway</title>
+    <link rel="icon" href="/video-review/video-review.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/video-review/styles.css">
     <script src="/video-review/app.js" defer></script>
   </head>
   <body>
     <header class="topbar">
       <div class="shell topbar-inner">
-        <div class="brand"><span class="brand-mark" aria-hidden="true">›_</span> AI Gateway</div>
+        <div class="brand"><img class="brand-mark" src="/video-review/video-review.svg" alt=""> AI Gateway</div>
+        <button id="key-settings" type="button" class="button" aria-haspopup="dialog" hidden>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+            <g class="key-missing"><path d="M14 13a6 6 0 1 0-3-3l-9 9v3h4v-3h3v-3h2z"/><circle cx="17" cy="7" r="1"/></g>
+            <g class="key-ready"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></g>
+          </svg>
+          <span id="key-state"></span>
+        </button>
       </div>
     </header>
 
@@ -151,6 +159,42 @@
         </div>
       </section>
     </main>
+
+    <p id="key-success" role="status" hidden>密钥已保存并生效</p>
+    <dialog id="key-dialog" aria-labelledby="key-title" aria-describedby="key-description">
+      <form id="key-form" autocomplete="off">
+        <h2 id="key-title">配置 DeepSeek 密钥</h2>
+        <p id="key-description">密钥保存在本机，保存后立即用于新的画面审核请求。</p>
+        <div id="saved-key-row" hidden>
+          <label for="saved-key">当前密钥</label>
+          <div class="key-field">
+            <input id="saved-key" readonly autocomplete="off" spellcheck="false" placeholder="••••••••••••••••">
+            <button id="show-saved-key" type="button" class="key-toggle" aria-controls="saved-key" aria-label="显示当前密钥">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>
+                <path class="eye-slash" d="M3 3l18 18"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+        <label id="key-input-label" for="deepseek-key">DeepSeek API Key</label>
+        <div class="key-field">
+          <input id="deepseek-key" type="password" autocomplete="new-password" spellcheck="false" autocapitalize="off"
+                 placeholder="粘贴 API Key" required autofocus aria-describedby="key-feedback">
+          <button id="show-input-key" type="button" class="key-toggle" aria-controls="deepseek-key" aria-label="显示输入的密钥">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>
+              <path class="eye-slash" d="M3 3l18 18"/>
+            </svg>
+          </button>
+        </div>
+        <p id="key-feedback" role="status" hidden></p>
+        <div class="key-actions">
+          <button type="button" id="key-cancel" class="button button-outline">稍后设置</button>
+          <button type="submit" id="key-save" class="button button-primary" disabled>保存密钥</button>
+        </div>
+      </form>
+    </dialog>
 
     <dialog id="detail-dialog" aria-labelledby="detail-title">
       <div class="dialog-heading">
