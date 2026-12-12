@@ -54,7 +54,7 @@
           <span>主机位未审核 <strong id="unreviewed-count">0</strong></span>
           <span>辅助机位已清点 <strong id="inventory-count">0</strong></span>
           <span>问题项 <strong id="issue-count">0</strong></span>
-          <span id="estimated-rate-summary" hidden title="按完成 DeepSeek 画面复核的视频实录时长加权。短片按 0 有效时长计入。">预估合格率 <strong id="estimated-rate"></strong></span>
+          <span id="estimated-rate-summary" hidden title="按完成 DeepSeek 画面复核的视频实录时长加权。重叠异常区间只扣一次。">预估合格率 <strong id="estimated-rate"></strong></span>
         </div>
       </section>
 
@@ -93,11 +93,11 @@
           <dl class="coverage-checks">
             <div>
               <dt>服务端文件与视频检查</dt>
-              <dd>四机位缺失与空文件清点。主机位读取、解码、抽帧和时长检查，包括短尾片。</dd>
+              <dd>四机位缺失与空文件清点。主机位读取、解码、抽帧和碎片、尾片标注。</dd>
             </div>
             <div>
               <dt>DeepSeek 画面复核</dt>
-              <dd>黑屏、欠曝、疑似失焦、疑似长时间静止或闲置、未能完整露出双手，以及连续至少 5 秒且遮挡物静止的贴镜遮挡。</dd>
+              <dd>黑屏、欠曝、疑似失焦、连续至少 4 秒的闲置、手部出画、遮挡或动作不可辨，以及连续至少 5 秒且遮挡物静止的贴镜遮挡。</dd>
             </div>
           </dl>
           <div class="coverage-row">

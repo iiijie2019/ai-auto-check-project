@@ -9,8 +9,6 @@ const CHUNK_PREFIX = /^chunk/i;
 const chunkOrder = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 
 interface Chunk {
-  session: string;
-  order: string;
   files: VideoFile[];
   availableCameras: Set<VideoCamera>;
 }
@@ -26,7 +24,6 @@ function normalizePath(value: string): string {
 
 export function createInventory(manifest: unknown, chunkPaths: unknown = []): {
   files: VideoFile[];
-  tails: Set<string>;
   chunks: VideoChunkInventory[];
 } {
   if (!Array.isArray(manifest)) {
@@ -40,21 +37,14 @@ export function createInventory(manifest: unknown, chunkPaths: unknown = []): {
   }
 
   const files: VideoFile[] = [];
-  const tails = new Set<string>();
   const paths = new Set<string>();
   const byPath = new Map<string, Chunk>();
-  const lastChunkOrder = new Map<string, string>();
   const registerChunk = (session: string, chunkName: string): Chunk => {
     const path = session + '/' + chunkName;
     let chunk = byPath.get(path);
     if (!chunk) {
-      const order = chunkName.replace(CHUNK_PREFIX, '').replace(/^[_ -]+/, '');
-      chunk = { session, order, files: [], availableCameras: new Set() };
+      chunk = { files: [], availableCameras: new Set() };
       byPath.set(path, chunk);
-      const lastOrder = lastChunkOrder.get(session);
-      if (lastOrder === undefined || chunkOrder.compare(order, lastOrder) > 0) {
-        lastChunkOrder.set(session, order);
-      }
     }
     return chunk;
   };
@@ -128,11 +118,6 @@ export function createInventory(manifest: unknown, chunkPaths: unknown = []): {
         source: 'inventory',
       });
     }
-    if (chunkOrder.compare(chunk.order, lastChunkOrder.get(chunk.session)!) === 0) {
-      for (const file of chunk.files) {
-        if (file.mode === 'left') tails.add(file.id);
-      }
-    }
   }
-  return { files, tails, chunks };
+  return { files, chunks };
 }

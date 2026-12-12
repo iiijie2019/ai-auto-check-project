@@ -16,6 +16,8 @@ const STATUS: Record<VideoFile['status'], string> = {
   inventory_only: '仅完整性清点',
 };
 
+const CLIP_KIND: Record<NonNullable<VideoFile['clipKind']>, string> = { fragment: '碎片', tail: '尾片' };
+
 const COVERAGE: Record<NonNullable<VideoFile['reviewCoverage']>, string> = {
   local_rules: '服务端文件与解码检查',
   vision: 'DeepSeek 画面复核完成',
@@ -68,15 +70,15 @@ const RESULT_COLUMNS: ReportColumn[] = [
   { label: '相对路径', width: 30 },
   { label: '审核时间（北京时间）', width: 23, format: DATE_FORMAT },
   { label: '审核状态', width: 13, emphasis: 'status' },
-  { label: '视频时长', width: 13, format: DURATION_FORMAT },
+  { label: '视频时长', width: 16, format: '[h]:mm:ss.000' },
   { label: '存在的问题', width: 26 },
   { label: '异常时间段', width: 29 },
-  { label: '双手未完整时长', width: 17, format: DURATION_FORMAT },
-  { label: '最长连续异常', width: 14, format: DURATION_FORMAT },
   { label: '合格率', width: 14, format: PERCENT_FORMAT },
   { label: '失败原因', width: 30, emphasis: 'error' },
   { label: '检测覆盖范围', width: 24 },
   { label: '预估有效时长', width: 16, format: DURATION_FORMAT },
+  { label: '预估不合格时长', width: 17, format: DURATION_FORMAT },
+  { label: '片段标注', width: 13 },
 ];
 
 const ISSUE_COLUMNS: ReportColumn[] = [
@@ -281,7 +283,7 @@ function writeBatchSummary(sheet: Worksheet, batch: VideoBatchSnapshot): void {
   sheet.getRow(6).height = 17;
   const stage = batch.phase === 'stopped' ? '审核已停止。' :
     batch.phase === 'completed' ? '审核已结束。' : '审核中的阶段性报告。';
-  writeNote(sheet, 7, stage + '辅助机位清点结果单独列出。合格率按完成 DeepSeek 画面复核的视频实录时长加权，重叠异常合并扣减，短片有效时长计 0。画面复核未完成的视频合格率留空。');
+  writeNote(sheet, 7, stage + '辅助机位清点结果单独列出。合格率按完成 DeepSeek 画面复核的视频实录时长加权，重叠异常合并扣减。碎片和尾片按实际审核结果计分。画面复核未完成的视频合格率留空。');
 }
 
 export async function exportVideoReviewXlsx(batch: VideoBatchSnapshot): Promise<Buffer> {
@@ -319,12 +321,12 @@ export async function exportVideoReviewXlsx(batch: VideoBatchSnapshot): Promise<
       duration,
       [...new Set(file.issues.map((issue) => issue.label))].join('、'),
       describeIntervals(file.issues),
-      excelDuration(file.incompleteHandsSeconds),
-      excelDuration(file.longestInvalidSeconds),
       validRate,
       file.error ?? null,
       [file.reviewCoverage && COVERAGE[file.reviewCoverage], file.reviewNote].filter(Boolean).join('\n'),
       validDuration,
+      validRate === null ? null : excelDuration(file.durationSeconds - file.estimatedValidSeconds),
+      CLIP_KIND[file.clipKind] ?? null,
     ]);
     for (const issue of file.issues) {
       if (issue.type === 'camera_missing') continue;

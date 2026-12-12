@@ -16,7 +16,6 @@ export interface VideoIssue {
 
 export interface VideoAnalysis {
   durationSeconds: number;
-  issues: VideoIssue[];
   frames?: VideoFrameSample[];
 }
 
@@ -35,6 +34,7 @@ export interface VideoFile {
   mode: 'left' | 'camera';
   auditedAt?: string;
   durationSeconds?: number;
+  clipKind?: 'fragment' | 'tail';
   conclusion?: VideoConclusion;
   issues: VideoIssue[];
   error?: string;

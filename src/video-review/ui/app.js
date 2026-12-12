@@ -37,6 +37,7 @@ const statusLabels = {
   unreviewed: ['未审核', ''],
   inventory_only: ['已清点', ''],
 };
+const clipKindLabels = { fragment: '碎片', tail: '尾片' };
 const inProgressStatuses = ['receiving_file', 'queued', 'running'];
 const coverageLabels = {
   local_rules: '服务端文件与解码检查',
@@ -121,14 +122,16 @@ function sizeText(bytes) {
 
 function timeText(seconds) {
   if (!Number.isFinite(seconds) || seconds < 0) return '—';
-  const tenths = Math.round(seconds * 10);
-  const wholeSeconds = Math.floor(tenths / 10);
+  const rounded = Math.round(seconds * 10) / 10;
+  // Avoid displaying a clip just below a minute boundary as having reached it.
+  const displayed = Math.floor(rounded / 60) === Math.floor(seconds / 60) ? rounded : seconds;
+  const wholeSeconds = Math.floor(displayed);
   const hours = Math.floor(wholeSeconds / 3600);
   const minutes = Math.floor(wholeSeconds / 60) % 60;
   const remainder = wholeSeconds % 60;
   const minuteText = String(minutes).padStart(2, '0');
   const secondText = String(remainder).padStart(2, '0');
-  const fraction = tenths % 10 ? '.' + (tenths % 10) : '';
+  const fraction = String(displayed).slice(String(wholeSeconds).length);
   return (hours ? String(hours) + ':' : '') + minuteText + ':' + secondText + fraction;
 }
 
@@ -453,11 +456,14 @@ function recordRow(file) {
   const statusKey = displayStatus(file);
   const status = statusLabels[statusKey] || [statusKey, ''];
   const problemText = issueSummary(file);
+  const duration = cell('视频时长', element('span', 'mono', timeText(file.durationSeconds)));
+  const clipKind = clipKindLabels[file.clipKind];
+  if (clipKind) duration.append(' ', pill(clipKind));
   row.append(
     fileCell,
     cell('审核状态', pill(...status)),
     cell('合格率', element('span', 'mono', qualificationRate(file) ?? '—')),
-    cell('视频时长', element('span', 'mono', timeText(file.durationSeconds))),
+    duration,
     cell('审核时间', element('span', 'mono', auditedAt(file.auditedAt))),
     cell('存在的问题', element('span', file.error ? 'problems failure' : 'problems', problemText)),
   );
@@ -491,14 +497,17 @@ function openDetail(file) {
   const meta = element('div', 'detail-metadata');
   const status = displayStatus(file);
   meta.append(pill(...(statusLabels[status] || [status, ''])));
+  const clipKind = clipKindLabels[file.clipKind];
+  if (clipKind) meta.append(pill(clipKind));
   const rate = qualificationRate(file);
   if (rate !== null) meta.append(element('span', 'mono', '合格率 ' + rate));
   if (Number.isFinite(file.durationSeconds)) meta.append(element('span', 'mono', '时长 ' + timeText(file.durationSeconds)));
-  if (rate !== null) meta.append(element('span', 'mono', '预估有效 ' + timeText(file.estimatedValidSeconds)));
-  if (Number.isFinite(file.incompleteHandsSeconds)) {
-    meta.append(element('span', 'mono', '双手未完整露出 ' + timeText(file.incompleteHandsSeconds)));
+  if (rate !== null) {
+    meta.append(
+      element('span', 'mono', '预估不合格 ' + timeText(file.durationSeconds - file.estimatedValidSeconds)),
+      element('span', 'mono', '预估有效 ' + timeText(file.estimatedValidSeconds)),
+    );
   }
-  if (file.longestInvalidSeconds > 0) meta.append(element('span', 'mono', '最长连续异常 ' + timeText(file.longestInvalidSeconds)));
   if (coverageLabels[file.reviewCoverage]) meta.append(element('span', '', coverageLabels[file.reviewCoverage]));
   ui['detail-content'].replaceChildren(meta);
   if (file.error) ui['detail-content'].append(element('p', 'failure', file.error));

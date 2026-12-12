@@ -17,7 +17,7 @@ import { pipeline } from 'node:stream/promises';
 import { VideoAnalysisService } from './video-analysis.service';
 import { createInventory } from './video-inventory';
 import { VideoVisionService } from './video-vision.service';
-import type { VideoAnalysis, VideoBatchSnapshot, VideoChunkInventory, VideoFile, VideoIssue } from './video-review.types';
+import type { VideoBatchSnapshot, VideoChunkInventory, VideoFile, VideoIssue } from './video-review.types';
 
 interface Batch {
   id: string;
@@ -26,7 +26,6 @@ interface Batch {
   finishedAt?: string;
   files: VideoFile[];
   chunks: VideoChunkInventory[];
-  tails: Set<string>;
   abort: AbortController;
 }
 
@@ -39,7 +38,7 @@ interface ScanJob {
 
 const unfinishedStatuses = new Set<VideoFile['status']>(['awaiting_file', 'receiving_file', 'queued', 'running']);
 const qualityIssueTypes = new Set([
-  'vision_hands_not_visible', 'vision_occlusion', 'vision_black', 'vision_dark', 'vision_blur', 'vision_static',
+  'vision_hands_not_visible', 'vision_occlusion', 'vision_black', 'vision_dark', 'vision_blur', 'vision_idle',
 ]);
 
 interface TimeRange {
@@ -75,24 +74,26 @@ function measureRanges(ranges: TimeRange[]): { total: number; longest: number } 
   return { total, longest };
 }
 
-function mergedQuality(result: VideoAnalysis, visionIssues: VideoIssue[], visionComplete: boolean) {
+function mergedQuality(durationSeconds: number, visionIssues: VideoIssue[], visionComplete: boolean) {
   const hands = issueRanges(
     visionIssues.filter((issue) => issue.source === 'vision' && issue.type === 'vision_hands_not_visible'),
-    result.durationSeconds,
+    durationSeconds,
   );
   const incompleteHandsSeconds = visionComplete || hands.length ? measureRanges(hands).total : undefined;
   const invalid = measureRanges(issueRanges(
     visionIssues.filter((issue) => issue.source === 'vision' && qualityIssueTypes.has(issue.type)),
-    result.durationSeconds,
+    durationSeconds,
   ));
-  const estimatedValidSeconds = result.issues.some((issue) => issue.type === 'short_tail')
-    ? 0
-    : Math.max(0, result.durationSeconds - invalid.total);
   return {
-    estimatedValidSeconds: visionComplete ? estimatedValidSeconds : undefined,
+    estimatedValidSeconds: visionComplete ? Math.max(0, durationSeconds - invalid.total) : undefined,
     longestInvalidSeconds: invalid.longest,
     incompleteHandsSeconds,
   };
+}
+
+function clipKind(durationSeconds: number): VideoFile['clipKind'] {
+  if (durationSeconds < 180) return 'fragment';
+  if (durationSeconds < 300) return 'tail';
 }
 
 function reviewConcurrency(): number {
@@ -282,19 +283,22 @@ export class VideoReviewService {
     const { signal } = batch.abort;
     file.status = 'running';
     batch.revision++;
+    let durationSeconds: number | undefined;
     try {
       const evidenceDirectory = this.vision.info?.()?.visionEnabled ? directory : undefined;
-      const result = await this.analysis.analyze(path, { isTail: batch.tails.has(file.id), evidenceDirectory, signal });
+      const result = await this.analysis.analyze(path, { evidenceDirectory, signal });
+      durationSeconds = result.durationSeconds;
       signal.throwIfAborted();
       const review = await this.vision.review(path, result, signal);
       signal.throwIfAborted();
-      const quality = mergedQuality(result, review.issues, review.coverage === 'vision');
+      const quality = mergedQuality(durationSeconds, review.issues, review.coverage === 'vision');
 
-      file.durationSeconds = result.durationSeconds;
+      file.durationSeconds = durationSeconds;
+      file.clipKind = clipKind(durationSeconds);
       file.estimatedValidSeconds = quality.estimatedValidSeconds;
       file.longestInvalidSeconds = quality.longestInvalidSeconds;
       file.incompleteHandsSeconds = quality.incompleteHandsSeconds;
-      file.issues.push(...result.issues, ...review.issues);
+      file.issues.push(...review.issues);
       file.reviewCoverage = review.coverage;
       file.reviewNote = review.note;
       file.conclusion = file.issues.some((issue) => issue.severity === 'critical')
@@ -308,7 +312,11 @@ export class VideoReviewService {
     } catch (error) {
       if (signal.aborted) return;
       const failure = error instanceof Error ? error as Error & { durationSeconds?: number } : undefined;
-      file.durationSeconds = failure?.durationSeconds;
+      durationSeconds ??= failure?.durationSeconds;
+      if (durationSeconds !== undefined) {
+        file.durationSeconds = durationSeconds;
+        file.clipKind = clipKind(durationSeconds);
+      }
       this.fail(batch, file, failure?.message || '视频无法读取或解码。');
     } finally {
       await this.cleanup(directory);

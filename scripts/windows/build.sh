@@ -95,6 +95,8 @@ cp -R "$project_dir/dist" "$payload/app/"
 cp "$project_dir/package.json" "$project_dir/package-lock.json" "$payload/app/"
 (cd "$payload/app" && npm ci --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund)
 rm -f "$payload/app/package-lock.json"
+# Some npm dependencies ship their own publishing configuration.
+find "$payload/app" -type f \( -name '.env' -o -name '.env.*' -o -name '.npmrc' \) -delete
 find "$payload/app/dist" -name '*.js.map' -delete
 find "$payload/app/dist" -name '*.tsbuildinfo' -delete
 find "$payload/app/node_modules" -name '*.node' -print > "$work_dir/native-modules.txt"

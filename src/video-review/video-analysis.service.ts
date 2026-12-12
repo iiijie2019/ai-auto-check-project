@@ -4,10 +4,9 @@ import { accessSync, constants } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import type { VideoAnalysis, VideoFrameSample, VideoIssue } from './video-review.types';
+import type { VideoAnalysis, VideoFrameSample } from './video-review.types';
 
 const exec = promisify(execFile);
-const tailThresholdSeconds = 180;
 const mediaInputOptions = [
   '-protocol_whitelist', 'file,pipe',
   '-format_whitelist', 'mov,mp4,m4a,3gp,3g2,mj2,m4v,matroska,webm,avi,mpeg,mpegts',
@@ -58,29 +57,13 @@ export class VideoAnalysisService {
     }
   }
 
-  async analyze(filePath: string, options: { isTail?: boolean; signal?: AbortSignal; evidenceDirectory?: string } = {}): Promise<VideoAnalysis> {
+  async analyze(filePath: string, options: { signal?: AbortSignal; evidenceDirectory?: string } = {}): Promise<VideoAnalysis> {
     const { signal, evidenceDirectory } = options;
     const info = await this.probe(filePath, signal);
     const frames = await this.decode(filePath, info, signal, evidenceDirectory);
 
-    const issues: VideoIssue[] = [];
-    const short = info.durationSeconds < tailThresholdSeconds;
-    if (short) {
-      issues.push({
-        type: 'short_tail',
-        label: options.isTail ? '短尾片' : '分片时长不足',
-        evidence: options.isTail
-          ? '场次尾片不足 180 秒，有效时长按话术记为 0，建议单列。'
-          : '视频不足 180 秒，有效时长按话术记为 0。',
-        source: 'rule',
-        severity: options.isTail ? 'info' : 'review',
-        startSeconds: 0,
-        endSeconds: info.durationSeconds,
-      });
-    }
     return {
       durationSeconds: info.durationSeconds,
-      issues,
       frames,
     };
   }
