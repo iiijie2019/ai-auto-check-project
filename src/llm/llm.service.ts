@@ -34,6 +34,7 @@ export interface ChatOptions {
   temperature?: number;
   timeoutMs?: number;
   maxTokens?: number;
+  signal?: AbortSignal;
 }
 
 @Injectable()
@@ -77,7 +78,7 @@ export class LlmService {
     return this.complete(this.resolve(opts.model), messages, opts);
   }
 
-  async chatDeepSeekVision(system: string, content: VisionContentPart[]): Promise<ChatResult> {
+  async chatDeepSeekVision(system: string, content: VisionContentPart[], signal?: AbortSignal): Promise<ChatResult> {
     const profile: ModelProfile = {
       ...this.resolve(DEEPSEEK_PROFILE_ID),
       baseUrl: 'https://api.deepseek.com',
@@ -87,7 +88,7 @@ export class LlmService {
     return this.complete(
       profile,
       [{ role: 'system', content: system }, { role: 'user', content }],
-      { temperature: 0.1, maxTokens: 900 },
+      { temperature: 0.1, maxTokens: 2_000, signal },
       'error',
     );
   }
@@ -122,7 +123,7 @@ export class LlmService {
           Authorization: `Bearer ${profile.apiKey}`,
         },
         body: JSON.stringify(body),
-        signal: controller.signal,
+        signal: opts.signal ? AbortSignal.any([controller.signal, opts.signal]) : controller.signal,
         redirect,
       });
 
@@ -147,6 +148,7 @@ export class LlmService {
         provider: profile.provider,
       };
     } catch (e) {
+      opts.signal?.throwIfAborted();
       if ((e as Error).name === 'AbortError') {
         throw new ServiceUnavailableException(`模型「${profile.id}」调用超时，请稍后重试`);
       }

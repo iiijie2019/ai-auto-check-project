@@ -2,6 +2,7 @@
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map((element) => [element.id, element]));
 const batchStorageKey = 'video-review:last-batch';
+const uploadPauseKey = 'video-review:upload-pause';
 const state = {
   config: null,
   files: new Map(),
@@ -9,9 +10,11 @@ const state = {
   folder: '',
   batch: null,
   resumeId: storedBatchId(),
+  uploadPause: storedUploadPause(),
   restoring: false,
   starting: false,
-  transfers: new Set(),
+  stopping: false,
+  transfers: new Map(),
   timer: null,
   notice: '',
   pendingErrors: new Map(),
@@ -31,13 +34,16 @@ const statusLabels = {
   completed: ['审核完成', 'good'],
   failed: ['审核失败', 'bad'],
   skipped: ['已跳过', ''],
+  unreviewed: ['未审核', ''],
+  inventory_only: ['已清点', ''],
 };
+const inProgressStatuses = ['receiving_file', 'queued', 'running'];
 const coverageLabels = {
-  local_rules: '服务端规则检测',
-  vision: '服务端规则检测与 DeepSeek 关键帧复核',
-  vision_failed: 'DeepSeek 关键帧复核未完成',
+  local_rules: '服务端文件与解码检查',
+  vision: 'DeepSeek 画面复核完成',
+  vision_failed: 'DeepSeek 画面复核未完成',
 };
-const sourceLabels = { rule: '服务端检测', vision: 'DeepSeek 复核', inventory: '机位清点' };
+const sourceLabels = { rule: '服务端文件与时长检查', vision: 'DeepSeek 画面复核', inventory: '机位清点' };
 const dateFormat = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
@@ -62,6 +68,26 @@ function rememberBatch(id) {
     else if (previous === storedBatchId()) localStorage.removeItem(batchStorageKey);
   } catch {
     // The current page can still review files when browser storage is unavailable.
+  }
+}
+
+function storedUploadPause() {
+  try {
+    const pause = JSON.parse(localStorage.getItem(uploadPauseKey));
+    if (typeof pause?.id === 'string' && typeof pause.legacy === 'boolean') return pause;
+  } catch {
+    // Uploads are still paused in the current page when storage is unavailable.
+  }
+  return null;
+}
+
+function rememberUploadPause(pause) {
+  state.uploadPause = pause;
+  try {
+    if (pause) localStorage.setItem(uploadPauseKey, JSON.stringify(pause));
+    else localStorage.removeItem(uploadPauseKey);
+  } catch {
+    // Keep using the current page state if storage is unavailable.
   }
 }
 
@@ -116,7 +142,7 @@ function endpoint(batch, suffix = '') {
   return apiRoot + '/batches/' + encodeURIComponent(batch.id) + suffix;
 }
 
-async function request(path, method = 'GET', body, binary = false) {
+async function request(path, method = 'GET', body, binary = false, signal) {
   const headers = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = binary ? 'application/octet-stream' : 'application/json';
   let response;
@@ -124,7 +150,7 @@ async function request(path, method = 'GET', body, binary = false) {
     response = await fetch(path, {
       method,
       headers,
-      signal: binary ? undefined : AbortSignal.timeout(15000),
+      signal: signal ?? (binary ? undefined : AbortSignal.timeout(15000)),
       body: body === undefined || binary ? body : JSON.stringify(body),
     });
   } catch {
@@ -148,44 +174,116 @@ function showNotice(message = '', kind = '') {
   ui['retry-report'].hidden = kind !== 'transfer';
 }
 
+function isPrimaryPath(path) {
+  return captureCameraPath.exec(path)?.[1].toLowerCase() === 'vst_left';
+}
+
+function isPrimaryFile(file) {
+  return file && (file.camera ? file.camera === 'vst_left' : isPrimaryPath(file.path));
+}
+
 function canUpload(file) {
-  return file?.status === 'awaiting_file' || (file?.status === 'failed' && file.uploadRetryable);
+  return isPrimaryFile(file) && (file.status === 'awaiting_file' || (file.status === 'failed' && file.uploadRetryable));
+}
+
+function pauseFor(batch) {
+  return batch && state.uploadPause?.id === batch.id ? state.uploadPause : null;
+}
+
+function isLegacyBatch(batch) {
+  return batch && !Number.isSafeInteger(batch.summary.unreviewed);
+}
+
+function isLegacyServer() {
+  return Boolean(state.config && state.config.auxiliaryCameraMode !== 'inventory_only');
+}
+
+function renderWorkflowNotice() {
+  const legacy = isLegacyServer() || isLegacyBatch(state.batch);
+  const link = ui['current-review-link'];
+  ui['workflow-notice'].hidden = !legacy;
+  const url = new URL(window.location.href);
+  const localEntry = url.protocol === 'http:' && url.port === '3000' &&
+    ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  link.hidden = !legacy || !localEntry;
+  if (!link.hidden) {
+    url.port = '3001';
+    url.pathname = '/video-review/';
+    url.search = '';
+    url.hash = '';
+    link.href = url.href;
+  }
 }
 
 function uploadWork(batch = state.batch) {
-  return batch?.files.filter((file) => canUpload(file) || file.status === 'receiving_file') ?? [];
+  if (!batch || isLegacyBatch(batch) || isLegacyServer() || batch.phase === 'stopped' || pauseFor(batch)) return [];
+  return batch.files.filter((file) => isPrimaryFile(file) && (canUpload(file) || file.status === 'receiving_file'));
+}
+
+function batchOpen(id) {
+  return state.batch?.id === id && state.batch.phase !== 'stopped';
+}
+
+function uploadsOpen(id) {
+  return batchOpen(id) && !isLegacyBatch(state.batch) && !isLegacyServer() && !pauseFor(state.batch);
+}
+
+function canStopBatch(batch) {
+  return batch && !isLegacyServer() && !isLegacyBatch(batch) && batch.phase !== 'stopped' && !pauseFor(batch)?.legacy &&
+    (batch.phase !== 'completed' || batch.files.some(canUpload));
 }
 
 function canChooseFolder() {
-  if (state.starting || state.restoring) return false;
+  if (isLegacyServer() || isLegacyBatch(state.batch) || state.starting || state.restoring || state.stopping) return false;
   if (!state.batch) return !state.resumeId;
-  return state.batch.phase === 'completed' || uploadWork().length > 0;
+  return ['completed', 'stopped'].includes(state.batch.phase) || Boolean(pauseFor(state.batch)) || uploadWork().length > 0;
 }
 
 function renderActions() {
   const { batch } = state;
+  const pause = pauseFor(batch);
+  const legacy = isLegacyBatch(batch);
+  const legacyServer = isLegacyServer() || legacy;
   const continuation = uploadWork().length > 0;
+  const hasSelection = state.files.size > 0 || (!batch && state.chunks.length > 0);
+  const mediaRequired = continuation || [...state.files].some(([path, file]) => isPrimaryPath(path) && file.size > 0);
   const pendingRestore = Boolean(state.resumeId && !batch);
-  const completed = batch?.phase === 'completed' && !state.starting;
-  const working = state.starting || state.restoring;
+  const finished = batch && (pause || ['completed', 'stopped'].includes(batch.phase));
+  const working = state.starting || state.restoring || state.stopping;
+  const stoppable = canStopBatch(batch);
   ui['choose-folder'].disabled = !canChooseFolder();
   setText(ui['choose-folder'], continuation ? '选择原文件夹' : '选择文件夹');
-  ui['start-review'].disabled = working || pendingRestore || !state.config?.mediaAvailable || !state.files.size ||
+  ui['start-review'].disabled = working || pendingRestore || !state.config || legacyServer ||
+    (mediaRequired && !state.config?.mediaAvailable) || !hasSelection ||
     Boolean(batch && !continuation);
-  setText(ui['start-label'], state.starting ? (batch ? '审核中' : '正在准备') : continuation ? '继续审核' : '开始审核');
+  setText(ui['start-label'], state.starting ? (batch ? '审核中' : '正在准备') : continuation ? '继续审核' :
+    hasSelection && !mediaRequired ? '开始清点' : '开始审核');
+  ui['stop-review'].hidden = !stoppable;
+  ui['stop-review'].disabled = state.stopping;
+  setText(ui['stop-review'], state.stopping ? '正在停止…' : pause ? '重试停止' : '停止审核');
   ui['restore-batch'].hidden = !pendingRestore || state.restoring;
-  ui['new-batch'].hidden = !state.resumeId || (batch && !continuation && !completed);
+  ui['new-batch'].hidden = legacyServer || !state.resumeId || (batch && !continuation && !finished);
   ui['new-batch'].disabled = working;
-  const guidance = state.restoring ? '正在恢复上次批次…' : continuation && !state.starting
-    ? state.files.size ? '可以继续审核剩余视频。' : '请选择原采集文件夹，继续上传剩余视频。'
-    : '';
+  let guidance = '';
+  if (state.restoring) guidance = '正在恢复上次批次…';
+  else if (legacy) guidance = '';
+  else if (pause?.legacy) {
+    guidance = '本页已停止上传。后台已接收的视频可继续审核。' +
+      (legacy ? '当前旧版服务在整批结束后提供导出。' : '可导出当前已处理的结果。');
+  } else if (pause) guidance = '本页已停止上传，后台停止状态待确认。可点击「重试停止」。';
+  else if (continuation && !working) {
+    guidance = state.files.size ? '可以继续审核剩余的 vst_left 视频。' : '请选择原采集文件夹，继续上传剩余的 vst_left 视频。';
+  }
   setText(ui['batch-guidance'], guidance);
   ui['batch-guidance'].hidden = !guidance;
-  ui['export-xlsx'].setAttribute('aria-disabled', String(!completed));
-  ui['export-xlsx'].classList.toggle('button-primary', Boolean(completed));
-  ui['export-xlsx'].classList.toggle('button-outline', !completed);
-  if (completed) ui['export-xlsx'].href = endpoint(state.batch, '/xlsx');
+  const canExport = batch && (!legacy || batch.phase === 'completed');
+  ui['export-xlsx'].setAttribute('aria-disabled', String(!canExport));
+  ui['export-xlsx'].classList.toggle('button-primary', Boolean(canExport));
+  ui['export-xlsx'].classList.toggle('button-outline', !canExport);
+  ui['export-xlsx'].title = legacy ? '旧版服务在整批结束后提供导出' : '导出当前已处理的视频结果';
+  if (canExport) ui['export-xlsx'].href = endpoint(batch, '/xlsx');
   else ui['export-xlsx'].removeAttribute('href');
+  renderWorkflowNotice();
 }
 
 function renderFolder() {
@@ -195,8 +293,13 @@ function renderFolder() {
   const chunks = state.batch?.chunks ?? state.chunks;
   const files = state.batch?.files ?? [...state.files.values()];
   const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+  const primaryCount = state.batch
+    ? files.filter(isPrimaryFile).length
+    : [...state.files.keys()].filter(isPrimaryPath).length;
+  const inventoryCount = files.length - primaryCount;
   setText(ui['folder-description'], chunks.length
-    ? chunks.length + ' 个分片 · ' + files.length + ' 个视频' + (totalBytes ? ' · ' + sizeText(totalBytes) : '')
+    ? chunks.length + ' 个分片，' + primaryCount + ' 个主机位，' + inventoryCount + ' 个辅助机位仅清点' +
+      (totalBytes ? '，共 ' + sizeText(totalBytes) : '')
     : folderHint);
   const incomplete = chunks.filter((chunk) => chunk.missingCameras.length);
   const missingCount = incomplete.reduce((count, chunk) => count + chunk.missingCameras.length, 0);
@@ -216,11 +319,13 @@ function renderFolder() {
 function renderCoverage() {
   const { config } = state;
   if (!config) return;
+  const legacy = isLegacyServer();
   setPill(ui['media-state'], config.mediaAvailable ? '已就绪' : '不可用', config.mediaAvailable ? 'good' : 'bad');
-  setPill(ui['vision-state'], config.visionEnabled ? '已启用' : '未启用', config.visionEnabled ? 'good' : '');
+  setPill(ui['vision-state'], legacy ? '旧版' : config.visionEnabled ? '已启用' : '未启用',
+    !legacy && config.visionEnabled ? 'good' : '');
   setText(ui['vision-text'], config.visionEnabled
-    ? config.visionLabel || 'DeepSeek Flash · 关键帧复核'
-    : config.visionLabel?.includes('不可用') ? config.visionLabel : '可先运行服务端规则检测');
+    ? config.visionLabel || 'DeepSeek Flash · 连续抽样复核'
+    : config.visionLabel?.includes('不可用') ? config.visionLabel : '当前仅检查目录、文件和视频解码');
 }
 
 async function loadConfig() {
@@ -228,8 +333,8 @@ async function loadConfig() {
   try {
     state.config = await request(apiRoot + '/config');
     renderCoverage();
-    if (!state.config.mediaAvailable) {
-      showNotice(state.config.mediaError || '服务端视频检测暂不可用。', 'config');
+    if (!state.config.mediaAvailable && !isLegacyServer()) {
+      showNotice((state.config.mediaError || '服务端视频读取与抽帧暂不可用。') + '仍可清点辅助机位文件。', 'config');
     } else if (state.notice === 'config') {
       showNotice();
     }
@@ -246,35 +351,51 @@ async function loadConfig() {
 
 function renderProgress() {
   const batch = state.batch;
+  const legacy = isLegacyBatch(batch);
+  const uploadPause = pauseFor(batch);
+  const stopped = batch?.phase === 'stopped';
   const done = batch?.phase === 'completed' && !state.starting;
-  const active = Boolean(state.starting || batch?.files.some((file) => ['receiving_file', 'queued', 'running'].includes(file.status)));
-  const paused = !active && uploadWork(batch).length > 0;
+  const active = !legacy && !stopped && Boolean((state.starting && !uploadPause) ||
+    batch?.files.some((file) => inProgressStatuses.includes(file.status)));
+  const paused = !legacy && !active && uploadWork(batch).length > 0;
   const summary = batch?.summary;
-  const total = summary?.total ?? state.files.size;
-  const processed = summary ? summary.completed + summary.failed + summary.skipped : 0;
+  const total = batch ? batch.files.filter(isPrimaryFile).length : [...state.files.keys()].filter(isPrimaryPath).length;
+  const processed = legacy
+    ? batch.files.filter((file) => isPrimaryFile(file) && ['completed', 'failed', 'skipped'].includes(file.status)).length
+    : summary ? summary.completed + summary.failed + summary.skipped : 0;
 
-  ui['batch-overview'].dataset.state = done ? 'done' : active ? 'active' : 'idle';
-  setText(ui['progress-title'], active ? '审核中' : paused ? '待续传' : done ? '审核结束' : '待审核');
+  ui['batch-overview'].dataset.state = legacy || stopped || uploadPause ? 'stopped' : done ? 'done' : active ? 'active' : 'idle';
+  let title = '待审核';
+  if (legacy) title = '旧版批次';
+  else if (stopped) title = '已停止';
+  else if (state.stopping) title = '正在停止…';
+  else if (uploadPause) title = '已停止上传';
+  else if (active) title = '审核中';
+  else if (done) title = '审核结束';
+  else if (paused) title = '待续传';
+  setText(ui['progress-title'], title);
   ui['progress-count'].hidden = !total;
-  setText(ui['progress-count'], '已处理 ' + processed + ' / ' + total + ' 个视频');
-  ui['batch-progress'].hidden = !total || (!active && !done && !paused);
+  setText(ui['progress-count'], '主机位已处理 ' + processed + ' / ' + total + ' 个视频');
+  ui['batch-progress'].hidden = !total || (!active && !done && !paused && !stopped && !uploadPause && !legacy);
   ui['batch-progress'].max = total || 1;
   ui['batch-progress'].value = processed;
   ui['batch-summary'].hidden = !summary;
   if (summary) {
-    setText(ui['completed-count'], summary.completed);
+    setText(ui['total-count'], summary.total);
+    setText(ui['completed-count'], summary.reviewed ?? summary.completed);
     setText(ui['failed-count'], summary.failed);
-    setText(ui['skipped-count'], summary.skipped);
+    setText(ui['unreviewed-count'], summary.unreviewed ?? Math.max(0, total - processed));
+    setText(ui['inventory-count'], summary.inventoryOnly ?? batch.files.filter((file) => !isPrimaryFile(file)).length);
     setText(ui['issue-count'], summary.issues);
   }
-  const showEstimate = done && summary.estimatedDurationSeconds > 0;
+  const showEstimate = summary?.estimatedDurationSeconds > 0 && Number.isFinite(summary.estimatedValidSeconds);
   ui['estimated-rate-summary'].hidden = !showEstimate;
   if (showEstimate) {
     setText(ui['estimated-rate'], (100 * summary.estimatedValidSeconds / summary.estimatedDurationSeconds).toFixed(1) + '%');
   }
 
   const activity = [];
-  if (active) {
+  if (active && !state.stopping) {
     for (const file of batch?.files ?? []) {
       if (file.status === 'running') activity.push('正在审核 · ' + file.path);
       else if (file.status === 'queued') activity.push('排队待审 · ' + file.path);
@@ -297,18 +418,25 @@ function cell(label, child) {
 
 function issueSummary(file) {
   if (file.error) return file.error;
-  if (!file.issues.length) return '—';
+  if (!file.issues.length) return file.reviewCoverage === 'vision_failed' ? 'AI 复核未完成' : '—';
   const labels = [...new Set(file.issues.map((issue) => issue.label || issue.type))];
   const name = labels.slice(0, 2).join('、');
   return labels.length > 2 ? name + ' 等 ' + labels.length + ' 类' : name;
 }
 
 function qualificationRate(file) {
-  const { status, durationSeconds, estimatedValidSeconds } = file;
-  if (status !== 'completed' || !Number.isFinite(durationSeconds) || durationSeconds <= 0 ||
+  const { status, reviewCoverage, durationSeconds, estimatedValidSeconds } = file;
+  if (status !== 'completed' || reviewCoverage !== 'vision' || !Number.isFinite(durationSeconds) || durationSeconds <= 0 ||
       !Number.isFinite(estimatedValidSeconds) || estimatedValidSeconds < 0 ||
       estimatedValidSeconds > durationSeconds) return null;
   return (100 * estimatedValidSeconds / durationSeconds).toFixed(1) + '%';
+}
+
+function displayStatus(file) {
+  if (isLegacyBatch(state.batch) && !isPrimaryFile(file) && file.status === 'awaiting_file' && file.size > 0) {
+    return 'inventory_only';
+  }
+  return file.status;
 }
 
 function recordRow(file) {
@@ -322,7 +450,8 @@ function recordRow(file) {
   const fileCell = cell('视频名称', detailLink);
   if (file.path !== file.name) fileCell.append(element('small', 'filepath', file.path));
 
-  const status = statusLabels[file.status] || [file.status, ''];
+  const statusKey = displayStatus(file);
+  const status = statusLabels[statusKey] || [statusKey, ''];
   const problemText = issueSummary(file);
   row.append(
     fileCell,
@@ -342,9 +471,12 @@ function renderRecords() {
   const visible = files.filter((file) => {
     if (filter === 'all') return true;
     if (filter === 'attention') {
-      return file.status === 'failed' || ['review', 'rerecord'].includes(file.conclusion);
+      return Boolean(file.error) || file.status === 'failed' || ['review', 'rerecord'].includes(file.conclusion);
     }
-    return file.status === filter;
+    if (filter === 'unreviewed') {
+      return isPrimaryFile(file) && !['completed', 'failed', 'skipped'].includes(file.status);
+    }
+    return displayStatus(file) === filter;
   });
   ui['result-table'].hidden = !visible.length;
   ui['empty-results'].hidden = Boolean(visible.length);
@@ -357,11 +489,15 @@ function openDetail(file) {
   setText(ui['detail-title'], file.name);
   setText(ui['detail-path'], file.path !== file.name ? file.path : '');
   const meta = element('div', 'detail-metadata');
-  meta.append(pill(...(statusLabels[file.status] || [file.status, ''])));
+  const status = displayStatus(file);
+  meta.append(pill(...(statusLabels[status] || [status, ''])));
   const rate = qualificationRate(file);
   if (rate !== null) meta.append(element('span', 'mono', '合格率 ' + rate));
   if (Number.isFinite(file.durationSeconds)) meta.append(element('span', 'mono', '时长 ' + timeText(file.durationSeconds)));
-  if (Number.isFinite(file.estimatedValidSeconds)) meta.append(element('span', 'mono', '预估有效 ' + timeText(file.estimatedValidSeconds)));
+  if (rate !== null) meta.append(element('span', 'mono', '预估有效 ' + timeText(file.estimatedValidSeconds)));
+  if (Number.isFinite(file.incompleteHandsSeconds)) {
+    meta.append(element('span', 'mono', '双手未完整露出 ' + timeText(file.incompleteHandsSeconds)));
+  }
   if (file.longestInvalidSeconds > 0) meta.append(element('span', 'mono', '最长连续异常 ' + timeText(file.longestInvalidSeconds)));
   if (coverageLabels[file.reviewCoverage]) meta.append(element('span', '', coverageLabels[file.reviewCoverage]));
   ui['detail-content'].replaceChildren(meta);
@@ -378,13 +514,16 @@ function openDetail(file) {
         : timeText(issue.startSeconds) + (issue.endSeconds === undefined ? '' : '–' + timeText(issue.endSeconds));
       const severity = issue.severity === 'critical' ? 'bad' : issue.severity === 'review' ? 'warn' : '';
       heading.append(pill(issue.label || issue.type, severity));
-      heading.append(element('span', 'mono', [interval, sourceLabels[issue.source]].filter(Boolean).join(' · ')));
+      const duration = Number.isFinite(issue.endSeconds - issue.startSeconds) && issue.endSeconds > issue.startSeconds
+        ? '时长 ' + timeText(issue.endSeconds - issue.startSeconds) : '';
+      heading.append(element('span', 'mono', [interval, duration, sourceLabels[issue.source]].filter(Boolean).join(' · ')));
       item.append(heading, element('p', '', evidence));
       list.append(item);
     }
     ui['detail-content'].append(list);
-  } else if (!file.error) {
-    const text = file.status === 'completed' ? '当前检测范围内未发现异常。' : '暂无问题明细。';
+  } else if (!file.error && file.reviewCoverage !== 'vision_failed') {
+    const text = file.reviewCoverage === 'vision' ? 'DeepSeek 复核未发现画面异常。'
+      : status === 'inventory_only' ? '文件已通过存在性与空文件清点。' : '暂无问题明细。';
     ui['detail-content'].append(element('p', '', text));
   }
   ui['detail-dialog'].showModal();
@@ -401,6 +540,12 @@ function applyBatch(batch) {
     }
   }
   state.batch = batch;
+  if (batch.phase === 'stopped') {
+    if (pauseFor(batch)) rememberUploadPause(null);
+    for (const controller of state.transfers.values()) controller.abort();
+    state.pendingErrors.clear();
+    if (state.notice === 'poll' || state.notice === 'transfer') showNotice();
+  }
   renderRecords();
   renderProgress();
   if (!current) renderFolder();
@@ -432,16 +577,18 @@ async function restoreBatch() {
 
 function pollBatch(delay = 900) {
   window.clearTimeout(state.timer);
-  if (!state.batch || (state.batch.phase === 'completed' && !state.starting)) return;
+  const { batch } = state;
+  if (!batch || batch.phase === 'stopped' || (batch.phase === 'completed' && !state.starting) ||
+      (isLegacyBatch(batch) && !batch.files.some((file) => inProgressStatuses.includes(file.status)))) return;
   const currentId = state.batch.id;
   state.timer = window.setTimeout(async () => {
     try {
       const latest = await request(endpoint({ id: currentId }));
-      if (currentId !== state.batch?.id) return;
+      if (!batchOpen(currentId)) return;
       applyBatch(latest);
       if (state.notice === 'poll') showNotice();
     } catch (error) {
-      if (currentId !== state.batch?.id) return;
+      if (!batchOpen(currentId)) return;
       if (!state.notice || state.notice === 'poll') showNotice(error.message + ' 正在重新连接。', 'poll');
     }
     pollBatch();
@@ -451,11 +598,11 @@ function pollBatch(delay = 900) {
 async function reportFileError(batch, fileId, message) {
   try {
     const latest = await request(endpoint(batch, '/files/' + encodeURIComponent(fileId) + '/failure'), 'POST', { message });
-    if (state.batch?.id !== batch.id) return;
+    if (!uploadsOpen(batch.id)) return;
     applyBatch(latest);
     state.pendingErrors.delete(fileId);
   } catch {
-    if (state.batch?.id === batch.id) state.pendingErrors.set(fileId, message);
+    if (uploadsOpen(batch.id)) state.pendingErrors.set(fileId, message);
   }
 }
 
@@ -464,45 +611,52 @@ async function retryFailures() {
   if (!batch) return;
   ui['retry-report'].disabled = true;
   try {
-    for (const [fileId, message] of state.pendingErrors) await reportFileError(batch, fileId, message);
+    for (const [fileId, message] of state.pendingErrors) {
+      if (!uploadsOpen(batch.id) || state.stopping) break;
+      await reportFileError(batch, fileId, message);
+    }
     if (!state.pendingErrors.size && state.notice === 'transfer') showNotice();
   } finally {
     ui['retry-report'].disabled = false;
   }
 }
 
-async function waitForFile(batchId, fileId, statuses) {
-  while (state.batch?.id === batchId) {
+async function waitForFile(batchId, fileId, statuses = []) {
+  while (uploadsOpen(batchId)) {
     const file = state.batch.files.find((entry) => entry.id === fileId);
-    if (!statuses.includes(file?.status)) return file;
+    if (!file || (!state.stopping && !statuses.includes(file.status))) return file;
     await new Promise((resolve) => window.setTimeout(resolve, 250));
   }
 }
 
 async function transferFile(batch, fileId) {
-  const activeStatuses = ['receiving_file', 'queued', 'running'];
   for (let attempt = 0; attempt < 2; attempt++) {
-    const file = await waitForFile(batch.id, fileId, activeStatuses);
-    if (!canUpload(file)) return;
+    const file = await waitForFile(batch.id, fileId, inProgressStatuses);
+    if (!canUpload(file) || !uploadsOpen(batch.id)) return;
 
-    state.transfers.add(fileId);
+    const controller = new AbortController();
+    state.transfers.set(fileId, controller);
     renderProgress();
     let conflict = false;
     try {
       const selected = state.files.get(file.path);
       if (!selected) throw new Error('选中的文件列表里找不到这条记录。');
-      const latest = await request(endpoint(batch, '/files/' + encodeURIComponent(fileId)), 'PUT', selected, true);
+      const latest = await request(endpoint(batch, '/files/' + encodeURIComponent(fileId)), 'PUT', selected, true, controller.signal);
       applyBatch(latest);
     } catch (error) {
+      if (controller.signal.aborted || !uploadsOpen(batch.id)) return;
       conflict = error.status === 409;
-      if (!conflict) await reportFileError(batch, fileId, error.message);
+      if (!conflict) {
+        await waitForFile(batch.id, fileId);
+        if (uploadsOpen(batch.id)) await reportFileError(batch, fileId, error.message);
+      }
     } finally {
       state.transfers.delete(fileId);
       renderProgress();
     }
 
     if (!conflict) {
-      await waitForFile(batch.id, fileId, activeStatuses);
+      await waitForFile(batch.id, fileId, inProgressStatuses);
       return;
     }
     try {
@@ -520,19 +674,19 @@ async function transferFiles(batch) {
   let next = 0;
 
   async function transferNext() {
-    while (next < files.length) {
+    while (next < files.length && uploadsOpen(batch.id)) {
       await transferFile(batch, files[next++].id);
     }
   }
 
   await Promise.all(Array.from({ length: Math.min(concurrency, files.length) }, transferNext));
-  if (state.pendingErrors.size) {
+  if (uploadsOpen(batch.id) && state.pendingErrors.size) {
     showNotice('部分视频的上传失败还未记录，连接恢复后可重试。', 'transfer');
   }
 }
 
 async function startBatch() {
-  if (ui['start-review'].disabled) return;
+  if (isLegacyServer() || ui['start-review'].disabled) return;
   state.starting = true;
   showNotice();
   renderProgress();
@@ -559,6 +713,34 @@ async function startBatch() {
     renderActions();
     pollBatch();
   }
+}
+
+async function stopBatch() {
+  const { batch } = state;
+  if (state.stopping || !canStopBatch(batch)) return;
+  state.stopping = true;
+  showNotice();
+  renderProgress();
+  renderActions();
+  try {
+    applyBatch(await request(endpoint(batch, '/stop'), 'POST'));
+  } catch (error) {
+    if (batchOpen(batch.id)) {
+      const legacy = error.status === 405 || (error.status === 404 && /^Cannot POST\b/i.test(error.message));
+      pauseUploads(batch, legacy);
+    }
+  } finally {
+    state.stopping = false;
+    renderProgress();
+    renderActions();
+    pollBatch();
+  }
+}
+
+function pauseUploads(batch, legacy) {
+  rememberUploadPause({ id: batch.id, legacy });
+  for (const controller of state.transfers.values()) controller.abort();
+  state.pendingErrors.clear();
 }
 
 function resetBatch() {
@@ -623,12 +805,13 @@ ui['folder-picker'].addEventListener('change', (event) => {
     }));
   state.folder = state.chunks[0].path.split('/')[0];
   state.files = selected;
-  showNotice(selected.size ? '' : '已找到采集分片，但没有可提交的视频。');
+  showNotice(selected.size ? '' : '已找到采集分片，可开始清点缺失机位。');
   renderFolder();
   renderProgress();
   renderRecords();
 });
 ui['new-batch'].addEventListener('click', () => {
+  if (isLegacyServer()) return;
   resetBatch();
   showNotice();
   renderFolder();
@@ -639,6 +822,7 @@ ui['new-batch'].addEventListener('click', () => {
 ui['restore-batch'].addEventListener('click', () => void restoreBatch());
 ui['result-filter'].addEventListener('change', renderRecords);
 ui['start-review'].addEventListener('click', () => void startBatch());
+ui['stop-review'].addEventListener('click', () => void stopBatch());
 ui['retry-config'].addEventListener('click', () => void loadConfig());
 ui['retry-report'].addEventListener('click', () => void retryFailures());
 void loadConfig();

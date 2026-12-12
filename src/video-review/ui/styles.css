@@ -51,6 +51,8 @@ h2 { font-size: 17px; letter-spacing: -.025em; line-height: 1.35; }
 .button-outline:hover:not([aria-disabled="true"], :disabled) { background: var(--green-pale); border-color: #a9c2ad; }
 .button-primary { color: #fff; background: var(--green); border-color: var(--green); }
 .button-primary:hover:not(:disabled) { background: var(--green-dark); }
+.button-stop { color: var(--red); background: var(--paper); border-color: #ead3ca; }
+.button-stop:hover:not(:disabled) { background: var(--red-pale); }
 .play-icon { width: 0; height: 0; border-block: 4px solid transparent; border-left: 7px solid currentColor; }
 .download-icon { font-size: 17px; line-height: 1; }
 .notice { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 15px; padding: 9px 13px; border: 1px solid #efddd6; border-radius: 8px; color: var(--red); background: var(--red-pale); overflow-wrap: anywhere; }
@@ -98,7 +100,8 @@ h2 { font-size: 17px; letter-spacing: -.025em; line-height: 1.35; }
 .overview { margin-bottom: 16px; padding: 12px 17px; }
 .overview[data-state="active"] { border-color: #bacfdf; background: #f9fcfe; }
 .overview[data-state="done"] { border-color: #b9d0bd; background: #f9fcf9; }
-.progress-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.progress-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.batch-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .progress-status { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; }
 .batch-state { display: inline-flex; align-items: center; gap: 7px; padding: 4px 9px; border-radius: 7px; background: #f1f4ef; color: var(--muted); font-weight: 750; white-space: nowrap; }
 .batch-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
@@ -113,6 +116,7 @@ h2 { font-size: 17px; letter-spacing: -.025em; line-height: 1.35; }
   animation: batch-spin 800ms linear infinite;
 }
 .overview[data-state="done"] .batch-state { background: var(--green-pale); color: var(--green-dark); }
+.overview[data-state="stopped"] .batch-state { background: var(--orange-pale); color: var(--orange); }
 @keyframes batch-spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) {
   .overview[data-state="active"] .batch-state::before { animation: none; }

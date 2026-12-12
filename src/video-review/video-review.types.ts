@@ -1,4 +1,6 @@
-export type VideoFileStatus = 'awaiting_file' | 'receiving_file' | 'queued' | 'running' | 'completed' | 'failed' | 'skipped';
+export type VideoFileStatus =
+  | 'awaiting_file' | 'receiving_file' | 'queued' | 'running'
+  | 'completed' | 'failed' | 'skipped' | 'unreviewed' | 'inventory_only';
 export type VideoConclusion = 'clear' | 'review' | 'rerecord';
 export type VideoCamera = 'vst_left' | 'vst_right' | 'cv_upper' | 'cv_lower';
 
@@ -14,9 +16,13 @@ export interface VideoIssue {
 
 export interface VideoAnalysis {
   durationSeconds: number;
-  estimatedValidSeconds: number;
-  longestInvalidSeconds: number;
   issues: VideoIssue[];
+  frames?: VideoFrameSample[];
+}
+
+export interface VideoFrameSample {
+  path: string;
+  second: number;
 }
 
 export interface VideoFile {
@@ -35,6 +41,7 @@ export interface VideoFile {
   uploadRetryable?: boolean;
   estimatedValidSeconds?: number;
   longestInvalidSeconds?: number;
+  incompleteHandsSeconds?: number;
   reviewCoverage?: 'local_rules' | 'vision' | 'vision_failed';
   reviewNote?: string;
 }
@@ -50,12 +57,15 @@ export interface VideoBatchSnapshot {
   revision: number;
   createdAt: string;
   finishedAt?: string;
-  phase: 'preparing' | 'running' | 'completed';
+  phase: 'preparing' | 'running' | 'completed' | 'stopped';
   files: VideoFile[];
   chunks: VideoChunkInventory[];
   summary: {
     total: number;
     completed: number;
+    reviewed: number;
+    unreviewed: number;
+    inventoryOnly: number;
     failed: number;
     skipped: number;
     pending: number;

@@ -12,12 +12,14 @@ const STATUS: Record<VideoFile['status'], string> = {
   completed: '审核完成',
   failed: '审核失败',
   skipped: '已跳过',
+  unreviewed: '未审核',
+  inventory_only: '仅完整性清点',
 };
 
 const COVERAGE: Record<NonNullable<VideoFile['reviewCoverage']>, string> = {
-  local_rules: '本机规则检测',
-  vision: '本机规则与 DeepSeek 复核',
-  vision_failed: '本机规则检测（DeepSeek 复核未完成）',
+  local_rules: '服务端文件与解码检查',
+  vision: 'DeepSeek 画面复核完成',
+  vision_failed: 'DeepSeek 画面复核未完成',
 };
 
 const SEVERITY: Record<VideoIssue['severity'], string> = {
@@ -27,8 +29,8 @@ const SEVERITY: Record<VideoIssue['severity'], string> = {
 };
 
 const SOURCE: Record<VideoIssue['source'], string> = {
-  rule: '本机规则',
-  vision: 'AI 复核',
+  rule: '服务端文件与时长检查',
+  vision: 'DeepSeek 画面复核',
   inventory: '机位清点',
 };
 
@@ -69,11 +71,12 @@ const RESULT_COLUMNS: ReportColumn[] = [
   { label: '视频时长', width: 13, format: DURATION_FORMAT },
   { label: '存在的问题', width: 26 },
   { label: '异常时间段', width: 29 },
+  { label: '双手未完整时长', width: 17, format: DURATION_FORMAT },
   { label: '最长连续异常', width: 14, format: DURATION_FORMAT },
   { label: '合格率', width: 14, format: PERCENT_FORMAT },
   { label: '失败原因', width: 30, emphasis: 'error' },
   { label: '检测覆盖范围', width: 24 },
-  { label: '规则预估有效时长', width: 16, format: DURATION_FORMAT },
+  { label: '预估有效时长', width: 16, format: DURATION_FORMAT },
 ];
 
 const ISSUE_COLUMNS: ReportColumn[] = [
@@ -83,8 +86,17 @@ const ISSUE_COLUMNS: ReportColumn[] = [
   { label: '严重程度', width: 13, emphasis: 'severity' },
   { label: '开始时间', width: 13, format: DURATION_FORMAT },
   { label: '结束时间', width: 13, format: DURATION_FORMAT },
+  { label: '持续时长', width: 13, format: DURATION_FORMAT },
   { label: '证据', width: 50 },
-  { label: '发现来源', width: 13 },
+  { label: '发现来源', width: 20 },
+];
+
+const INVENTORY_COLUMNS: ReportColumn[] = [
+  { label: '视频名称', width: 24 },
+  { label: '相对路径', width: 30 },
+  { label: '机位', width: 14 },
+  { label: '文件大小（字节）', width: 17, format: '#,##0' },
+  { label: '清点结果', width: 28 },
 ];
 
 function excelDuration(seconds?: number): number | null {
@@ -237,18 +249,19 @@ function writeRows(sheet: Worksheet, columns: ReportColumn[], values: CellValue[
 }
 
 function writeBatchSummary(sheet: Worksheet, batch: VideoBatchSnapshot): void {
-  const { total, completed, failed, skipped, estimatedDurationSeconds, estimatedValidSeconds } = batch.summary;
-  const attention = batch.files.filter((file) =>
-    file.status === 'failed' || file.conclusion === 'review' || file.conclusion === 'rerecord',
-  ).length;
-  const rate = estimatedDurationSeconds > 0 ? estimatedValidSeconds / estimatedDurationSeconds : null;
+  const {
+    total, reviewed, unreviewed, inventoryOnly, failed, skipped, estimatedDurationSeconds, estimatedValidSeconds,
+  } = batch.summary;
+  const rate = estimatedDurationSeconds > 0 && Number.isFinite(estimatedValidSeconds)
+    ? estimatedValidSeconds / estimatedDurationSeconds
+    : null;
   const metrics: Array<{ label: string; value: number | null; format?: string; highlight?: boolean }> = [
     { label: '视频总数', value: total },
-    { label: '审核完成', value: completed },
+    { label: '已审核', value: reviewed },
+    { label: '主机位未审核', value: unreviewed + skipped },
     { label: '审核失败', value: failed, highlight: failed > 0 },
-    { label: '已跳过', value: skipped },
-    { label: '需关注', value: attention, highlight: attention > 0 },
-    { label: '预估有效率', value: rate, format: PERCENT_FORMAT },
+    { label: '辅助机位已清点', value: inventoryOnly },
+    { label: '预估合格率', value: rate, format: PERCENT_FORMAT },
   ];
 
   for (const [index, metric] of metrics.entries()) {
@@ -266,9 +279,9 @@ function writeBatchSummary(sheet: Worksheet, batch: VideoBatchSnapshot): void {
   }
   sheet.getRow(5).height = 17;
   sheet.getRow(6).height = 17;
-  writeNote(sheet, 7, rate === null
-    ? '本批次无可统计的实录时长。'
-    : '合格率为规则预估有效时长除以实录时长。批次按已完成视频的时长加权，短片有效时长计 0。');
+  const stage = batch.phase === 'stopped' ? '审核已停止。' :
+    batch.phase === 'completed' ? '审核已结束。' : '审核中的阶段性报告。';
+  writeNote(sheet, 7, stage + '辅助机位清点结果单独列出。合格率按完成 DeepSeek 画面复核的视频实录时长加权，重叠异常合并扣减，短片有效时长计 0。画面复核未完成的视频合格率留空。');
 }
 
 export async function exportVideoReviewXlsx(batch: VideoBatchSnapshot): Promise<Buffer> {
@@ -276,13 +289,25 @@ export async function exportVideoReviewXlsx(batch: VideoBatchSnapshot): Promise<
   const result = createSheet(workbook, '审核结果', RESULT_COLUMNS, '视频预审报告', RESULT_HEADER_ROW);
   writeBatchSummary(result, batch);
   const details = createSheet(workbook, '异常明细', ISSUE_COLUMNS, '视频异常记录', ISSUE_HEADER_ROW);
-  writeNote(details, 5, '开始和结束时间以各视频起点为准。');
+  writeNote(details, 5, '画面异常由 DeepSeek 判断。开始和结束时间以各视频起点为准。');
 
   const results: CellValue[][] = [];
   const findings: CellValue[][] = [];
+  const inventory: CellValue[][] = [];
   for (const file of batch.files) {
+    if (file.status === 'inventory_only') {
+      inventory.push([
+        file.name,
+        file.path,
+        file.camera,
+        file.size,
+        file.error ?? '文件存在且非空',
+      ]);
+      continue;
+    }
+    if (file.status !== 'completed' && file.status !== 'failed') continue;
     const duration = excelDuration(file.durationSeconds);
-    const validDuration = excelDuration(file.estimatedValidSeconds);
+    const validDuration = file.reviewCoverage === 'vision' ? excelDuration(file.estimatedValidSeconds) : null;
     const validRate = file.status === 'completed' && duration > 0 && validDuration !== null && validDuration <= duration
       ? validDuration / duration
       : null;
@@ -294,6 +319,7 @@ export async function exportVideoReviewXlsx(batch: VideoBatchSnapshot): Promise<
       duration,
       [...new Set(file.issues.map((issue) => issue.label))].join('、'),
       describeIntervals(file.issues),
+      excelDuration(file.incompleteHandsSeconds),
       excelDuration(file.longestInvalidSeconds),
       validRate,
       file.error ?? null,
@@ -301,6 +327,7 @@ export async function exportVideoReviewXlsx(batch: VideoBatchSnapshot): Promise<
       validDuration,
     ]);
     for (const issue of file.issues) {
+      if (issue.type === 'camera_missing') continue;
       findings.push([
         file.name,
         file.path,
@@ -308,18 +335,20 @@ export async function exportVideoReviewXlsx(batch: VideoBatchSnapshot): Promise<
         SEVERITY[issue.severity],
         excelDuration(issue.startSeconds),
         excelDuration(issue.endSeconds),
+        issue.endSeconds > issue.startSeconds ? excelDuration(issue.endSeconds - issue.startSeconds) : null,
         issue.evidence,
         SOURCE[issue.source],
       ]);
     }
   }
   for (const chunk of batch.chunks) {
-    if (chunk.videoCount !== 0) continue;
+    if (!chunk.missingCameras.length) continue;
     findings.push([
       null,
       chunk.path,
-      '分片缺少视频',
+      chunk.videoCount ? '机位缺失或文件为空' : '分片缺少视频',
       SEVERITY.review,
+      null,
       null,
       null,
       '未找到可用的 ' + chunk.missingCameras.join('、'),
@@ -329,5 +358,10 @@ export async function exportVideoReviewXlsx(batch: VideoBatchSnapshot): Promise<
 
   writeRows(result, RESULT_COLUMNS, results, RESULT_HEADER_ROW);
   writeRows(details, ISSUE_COLUMNS, findings, ISSUE_HEADER_ROW);
+  if (inventory.length) {
+    const inventorySheet = createSheet(workbook, '机位清点', INVENTORY_COLUMNS, '非主审机位完整性清点', ISSUE_HEADER_ROW);
+    writeNote(inventorySheet, 5, '清点项为文件存在及大小。缺失机位见异常明细。');
+    writeRows(inventorySheet, INVENTORY_COLUMNS, inventory, ISSUE_HEADER_ROW);
+  }
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }

@@ -29,11 +29,14 @@ export function createInventory(manifest: unknown, chunkPaths: unknown = []): {
   tails: Set<string>;
   chunks: VideoChunkInventory[];
 } {
-  if (!Array.isArray(manifest) || !manifest.length) {
+  if (!Array.isArray(manifest)) {
     throw new BadRequestException('请选择最外层采集文件夹。');
   }
   if (!Array.isArray(chunkPaths)) {
     throw new BadRequestException('采集分片清单格式无效。');
+  }
+  if (!manifest.length && !chunkPaths.length) {
+    throw new BadRequestException('请选择最外层采集文件夹。');
   }
 
   const files: VideoFile[] = [];
@@ -85,16 +88,18 @@ export function createInventory(manifest: unknown, chunkPaths: unknown = []): {
     paths.add(path);
 
     const empty = entry.size === 0;
+    const primary = camera === 'vst_left';
     const file: VideoFile = {
       id: randomUUID(),
       path,
       name,
       camera,
       size: entry.size,
-      status: empty ? 'failed' : 'awaiting_file',
-      mode: camera === 'vst_left' ? 'left' : 'camera',
+      status: primary ? (empty ? 'failed' : 'awaiting_file') : 'inventory_only',
+      mode: primary ? 'left' : 'camera',
       issues: [],
-      ...(empty && { error: '视频文件为零字节。', auditedAt: new Date().toISOString() }),
+      ...(empty && { error: '视频文件为零字节。' }),
+      ...(primary && empty && { auditedAt: new Date().toISOString() }),
     };
     files.push(file);
 
@@ -103,7 +108,7 @@ export function createInventory(manifest: unknown, chunkPaths: unknown = []): {
     if (!empty) chunk.availableCameras.add(camera);
   }
 
-  if (!files.length) {
+  if (!byPath.size) {
     throw new BadRequestException('未找到分片目录中的四机位视频，请选择最外层采集文件夹。');
   }
 
@@ -124,7 +129,9 @@ export function createInventory(manifest: unknown, chunkPaths: unknown = []): {
       });
     }
     if (chunkOrder.compare(chunk.order, lastChunkOrder.get(chunk.session)!) === 0) {
-      for (const file of chunk.files) tails.add(file.id);
+      for (const file of chunk.files) {
+        if (file.mode === 'left') tails.add(file.id);
+      }
     }
   }
   return { files, tails, chunks };

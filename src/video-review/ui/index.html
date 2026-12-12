@@ -18,7 +18,12 @@
     <main class="shell workspace">
       <div class="page-heading">
         <h1>视频预审</h1>
-        <p>选择采集目录，检查视频质量并导出审核结果。</p>
+        <p>选择采集目录，审核主机位画面并清点辅助机位文件。</p>
+      </div>
+
+      <div id="workflow-notice" class="notice" hidden>
+        <span role="status">当前连接旧版审核服务，此页只查看历史结果。</span>
+        <a id="current-review-link" class="button button-outline" hidden>打开新版预审</a>
       </div>
 
       <div id="notice" class="notice" hidden>
@@ -33,18 +38,23 @@
             <strong id="progress-title" class="batch-state">待审核</strong>
             <span id="progress-count" class="mono" hidden></span>
           </div>
-          <a id="export-xlsx" class="button button-outline" aria-disabled="true" download>
-            <span class="download-icon" aria-hidden="true">↓</span> 导出 XLSX
-          </a>
+          <div class="batch-actions">
+            <button id="stop-review" class="button button-stop" type="button" hidden>停止审核</button>
+            <a id="export-xlsx" class="button button-outline" aria-disabled="true" title="导出当前已处理的视频结果" download>
+              <span class="download-icon" aria-hidden="true">↓</span> 导出 XLSX
+            </a>
+          </div>
         </div>
         <progress id="batch-progress" value="0" max="1" aria-label="批次处理进度" hidden></progress>
         <p id="transfer-caption" role="status" hidden></p>
         <div id="batch-summary" class="summary" hidden>
-          <span>完成 <strong id="completed-count">0</strong></span>
-          <span>失败 <strong id="failed-count">0</strong></span>
-          <span>跳过 <strong id="skipped-count">0</strong></span>
+          <span>视频总数 <strong id="total-count">0</strong></span>
+          <span>已审核 <strong id="completed-count">0</strong></span>
+          <span>审核失败 <strong id="failed-count">0</strong></span>
+          <span>主机位未审核 <strong id="unreviewed-count">0</strong></span>
+          <span>辅助机位已清点 <strong id="inventory-count">0</strong></span>
           <span>问题项 <strong id="issue-count">0</strong></span>
-          <span id="estimated-rate-summary" hidden title="按已完成且可读取的视频实录时长加权；短片按 0 有效时长计入。">预估有效率 <strong id="estimated-rate"></strong></span>
+          <span id="estimated-rate-summary" hidden title="按完成 DeepSeek 画面复核的视频实录时长加权。短片按 0 有效时长计入。">预估合格率 <strong id="estimated-rate"></strong></span>
         </div>
       </section>
 
@@ -66,7 +76,7 @@
           </details>
           <p id="batch-guidance" class="batch-guidance" role="status" hidden></p>
           <div class="setup-actions">
-            <p>原视频上传至审核服务解码。启用复核时，抽取的关键帧会发送给 DeepSeek。</p>
+            <p>只上传 vst_left 主机位视频，其他三路清点文件是否存在、是否为空。画面审核由 DeepSeek 根据抽样帧完成。</p>
             <div class="review-actions">
               <button id="restore-batch" class="button button-outline" type="button" hidden>重试恢复</button>
               <button id="new-batch" class="button button-outline" type="button" hidden>新建批次</button>
@@ -82,24 +92,20 @@
           <h2 id="coverage-title">检测能力</h2>
           <dl class="coverage-checks">
             <div>
-              <dt>目录与文件</dt>
-              <dd>分片缺少视频、机位缺失、空文件、视频损坏、无法读取或解码、分片时长不足、短尾片</dd>
+              <dt>服务端文件与视频检查</dt>
+              <dd>四机位缺失与空文件清点。主机位读取、解码、抽帧和时长检查，包括短尾片。</dd>
             </div>
             <div>
-              <dt>画面规则</dt>
-              <dd>黑屏、欠曝、疑似遮挡或失焦、疑似长时间静止</dd>
-            </div>
-            <div>
-              <dt>AI 复核</dt>
-              <dd>疑似贴镜遮挡、疑似明显失焦、疑似闲置画面、疑似手部遮挡、作业状态需复核</dd>
+              <dt>DeepSeek 画面复核</dt>
+              <dd>黑屏、欠曝、疑似失焦、疑似长时间静止或闲置、未能完整露出双手，以及连续至少 5 秒且遮挡物静止的贴镜遮挡。</dd>
             </div>
           </dl>
           <div class="coverage-row">
-            <strong>服务端视频检测</strong>
+            <strong>服务端读取与抽帧</strong>
             <span id="media-state" class="pill">正在检查</span>
           </div>
           <div class="coverage-row">
-            <div><strong>AI 画面复核</strong><p id="vision-text">识别关键帧中的疑似异常</p></div>
+            <div><strong>AI 画面复核</strong><p id="vision-text">按连续抽样画面复核</p></div>
             <span id="vision-state" class="pill">正在检查</span>
           </div>
         </section>
@@ -117,7 +123,8 @@
                 <option value="all">全部视频</option>
                 <option value="attention">需处理</option>
                 <option value="failed">审核失败</option>
-                <option value="skipped">已跳过</option>
+                <option value="unreviewed">未审核</option>
+                <option value="inventory_only">仅清点</option>
               </select>
             </label>
           </div>
@@ -132,7 +139,7 @@
                 <tr>
                   <th scope="col">视频名称</th>
                   <th scope="col">审核状态</th>
-                  <th scope="col" title="预审估算，规则预估有效时长除以实录时长。">合格率</th>
+                  <th scope="col" title="完成 DeepSeek 画面复核后，按扣除异常的有效时长占实录时长的比例计算。">合格率</th>
                   <th scope="col">视频时长</th>
                   <th scope="col">审核时间</th>
                   <th scope="col">存在的问题</th>
