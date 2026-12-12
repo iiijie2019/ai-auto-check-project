@@ -6,17 +6,12 @@ type VideoIssue = VideoFile['issues'][number];
 
 const STATUS: Record<VideoFile['status'], string> = {
   awaiting_file: '待审核',
+  receiving_file: '上传中',
   queued: '排队中',
   running: '审核中',
   completed: '审核完成',
   failed: '审核失败',
   skipped: '已跳过',
-};
-
-const CONCLUSION: Record<NonNullable<VideoFile['conclusion']>, string> = {
-  clear: '未发现异常',
-  review: '需复核',
-  rerecord: '建议重录',
 };
 
 const COVERAGE: Record<NonNullable<VideoFile['reviewCoverage']>, string> = {
@@ -63,7 +58,7 @@ interface ReportColumn {
   label: string;
   width: number;
   format?: string;
-  emphasis?: 'status' | 'conclusion' | 'severity' | 'error';
+  emphasis?: 'status' | 'severity' | 'error';
 }
 
 const RESULT_COLUMNS: ReportColumn[] = [
@@ -75,11 +70,10 @@ const RESULT_COLUMNS: ReportColumn[] = [
   { label: '存在的问题', width: 26 },
   { label: '异常时间段', width: 29 },
   { label: '最长连续异常', width: 14, format: DURATION_FORMAT },
-  { label: '审核结论', width: 14, emphasis: 'conclusion' },
+  { label: '合格率', width: 14, format: PERCENT_FORMAT },
   { label: '失败原因', width: 30, emphasis: 'error' },
   { label: '检测覆盖范围', width: 24 },
   { label: '规则预估有效时长', width: 16, format: DURATION_FORMAT },
-  { label: '规则预估有效率', width: 16, format: PERCENT_FORMAT },
 ];
 
 const ISSUE_COLUMNS: ReportColumn[] = [
@@ -193,9 +187,8 @@ function writeNote(sheet: Worksheet, row: number, value: string): void {
   sheet.getRow(row).height = countLines(value, sheet.getColumn(2).width + sheet.getColumn(3).width) * 14;
 }
 
-const EMPHASIS_TONE: Record<'status' | 'conclusion' | 'severity', Record<string, keyof typeof TONE>> = {
+const EMPHASIS_TONE: Record<'status' | 'severity', Record<string, keyof typeof TONE>> = {
   status: { 审核完成: 'good', 审核失败: 'bad', 审核中: 'info', 排队中: 'info' },
-  conclusion: { 未发现异常: 'good', 需复核: 'warn', 建议重录: 'bad' },
   severity: { 提示: 'info', 需复核: 'warn', 严重: 'bad' },
 };
 
@@ -275,7 +268,7 @@ function writeBatchSummary(sheet: Worksheet, batch: VideoBatchSnapshot): void {
   sheet.getRow(6).height = 17;
   writeNote(sheet, 7, rate === null
     ? '本批次无可统计的实录时长。'
-    : '有效率按已完成且可读取的视频时长加权。短片的有效时长按 0 计入。');
+    : '合格率为规则预估有效时长除以实录时长。批次按已完成视频的时长加权，短片有效时长计 0。');
 }
 
 export async function exportVideoReviewXlsx(batch: VideoBatchSnapshot): Promise<Buffer> {
@@ -290,7 +283,7 @@ export async function exportVideoReviewXlsx(batch: VideoBatchSnapshot): Promise<
   for (const file of batch.files) {
     const duration = excelDuration(file.durationSeconds);
     const validDuration = excelDuration(file.estimatedValidSeconds);
-    const validRate = duration > 0 && validDuration !== null && validDuration <= duration
+    const validRate = file.status === 'completed' && duration > 0 && validDuration !== null && validDuration <= duration
       ? validDuration / duration
       : null;
     results.push([
@@ -302,11 +295,10 @@ export async function exportVideoReviewXlsx(batch: VideoBatchSnapshot): Promise<
       [...new Set(file.issues.map((issue) => issue.label))].join('、'),
       describeIntervals(file.issues),
       excelDuration(file.longestInvalidSeconds),
-      file.conclusion ? CONCLUSION[file.conclusion] : null,
+      validRate,
       file.error ?? null,
       [file.reviewCoverage && COVERAGE[file.reviewCoverage], file.reviewNote].filter(Boolean).join('\n'),
       validDuration,
-      validRate,
     ]);
     for (const issue of file.issues) {
       findings.push([
@@ -320,6 +312,19 @@ export async function exportVideoReviewXlsx(batch: VideoBatchSnapshot): Promise<
         SOURCE[issue.source],
       ]);
     }
+  }
+  for (const chunk of batch.chunks) {
+    if (chunk.videoCount !== 0) continue;
+    findings.push([
+      null,
+      chunk.path,
+      '分片缺少视频',
+      SEVERITY.review,
+      null,
+      null,
+      '未找到可用的 ' + chunk.missingCameras.join('、'),
+      SOURCE.inventory,
+    ]);
   }
 
   writeRows(result, RESULT_COLUMNS, results, RESULT_HEADER_ROW);

@@ -3,11 +3,10 @@ import type { IncomingMessage } from 'node:http';
 import type { ServerResponse } from 'node:http';
 import { LocalRequestGuard } from '../auth/local-request.guard';
 import { exportVideoReviewXlsx } from './video-review.export';
-import { VideoReviewGuard } from './video-review.guard';
 import { VideoReviewService } from './video-review.service';
 
 @Controller('api/video-review')
-@UseGuards(LocalRequestGuard, VideoReviewGuard)
+@UseGuards(LocalRequestGuard)
 export class VideoReviewController {
   constructor(private readonly review: VideoReviewService) {}
 
@@ -17,8 +16,8 @@ export class VideoReviewController {
   }
 
   @Post('batches')
-  async start(@Body('files') files: unknown) {
-    return { code: 0, data: await this.review.createBatch(files) };
+  async start(@Body('files') files: unknown, @Body('chunkPaths') chunkPaths: unknown) {
+    return { code: 0, data: await this.review.createBatch(files, chunkPaths) };
   }
 
   @Get('batches/:id')

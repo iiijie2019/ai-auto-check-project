@@ -1,6 +1,6 @@
 # 视频预审项目 Docker 部署与使用手册
 
-用 Docker 可以一次启动视频预审服务和它的本机访问入口。默认打开 [http://localhost:3001/](http://localhost:3001/) 登录。容器内已准备好 Node.js 和 FFmpeg，宿主机需要启动 Docker。
+用 Docker 可以一次启动视频预审服务和它的本机访问入口。默认打开 [http://localhost:3001/](http://localhost:3001/) 进入视频预审。容器内已准备好 Node.js 和 FFmpeg，宿主机需要启动 Docker。
 
 ## 第一次部署
 
@@ -34,7 +34,7 @@
    docker compose ps
    ```
 
-5. **打开页面并练习一次流程。** 访问 [本机视频预审](http://localhost:3001/)，用项目原来的账号登录。先选一个仅含少量短测试视频的目录，点击「开始审核」，在「审核结束」后下载 XLSX。
+5. **打开页面并练习一次流程。** 访问 [本机视频预审](http://localhost:3001/)，选一个仅含少量短测试视频的目录，点击「开始审核」，在「审核结束」后下载 XLSX。
 
 ## 用这个项目理解 Docker
 
@@ -64,10 +64,10 @@ docker compose exec app ffprobe -version
 docker compose exec app ls -lah /app/data /app/logs
 ```
 
-用浏览器打开登录页，或用终端检查入口。Windows PowerShell 可将下面的 `curl` 写成 `curl.exe`。
+用浏览器打开视频预审页，或用终端检查入口。Windows PowerShell 可将下面的 `curl` 写成 `curl.exe`。
 
 ```bash
-curl -I http://localhost:3001/login/
+curl -I http://localhost:3001/video-review/
 ```
 
 返回 `200 OK` 表示浏览器入口可用。持续查看日志可运行 `docker compose logs -f app proxy`，按 Ctrl+C 结束日志跟踪。
@@ -82,16 +82,16 @@ curl -I http://localhost:3001/login/
 | 移除容器和网络，保留数据卷 | `docker compose down` |
 | 查看现有数据卷 | `docker volume ls` |
 
-Docker 数据卷和应用内存保存的内容不同。提示词工作台数据写入 `/app/data`，应用日志目录为 `/app/logs`。登录会话和审核批次状态在应用进程内。重启前先下载需要保留的 XLSX，重启后重新登录。已经下载的 XLSX 保存在浏览器指定的宿主机目录。日常清理使用 `docker compose down`，附加 `-v` 会删除这套部署声明的数据卷。 [docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/)
+Docker 数据卷和应用内存保存的内容不同。提示词工作台数据写入 `/app/data`，应用日志目录为 `/app/logs`。审核批次状态在应用进程内，请在重启前下载需要保留的 XLSX。已经下载的 XLSX 保存在浏览器指定的宿主机目录。日常清理使用 `docker compose down`，附加 `-v` 会删除这套部署声明的数据卷。 [docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/)
 
 ## 改端口和排查问题
 
 - **端口被占用。** 在本项目的 `.env` 中设置 `DOCKER_PORT=3002`，执行 `docker compose up -d --force-recreate`，然后打开 [新端口的页面](http://localhost:3002/)。容器内部端口由 Compose 固定。
 - **提示无法连接 Docker 引擎。** 在 macOS 或 Windows 打开 Docker Desktop，等引擎启动后再运行 `docker version`。Linux 下检查 Docker 服务是否处于运行状态。
 - **网页打不开或返回 502。** 用 `docker compose ps -a` 查看进程状态，再用 `docker compose logs --tail=100 app proxy` 看启动报错。首次构建仍在运行时，等构建完成后再访问。
-- **同时运行 Docker 和原生服务。** Docker 版用 `http://localhost:3001/`，原生版用 `http://127.0.0.1:3000/`。使用不同的主机名可避免两个实例共用登录 Cookie。
+- **同时运行 Docker 和原生服务。** Docker 版用 `http://localhost:3001/`，原生版用 `http://127.0.0.1:3000/`。
 - **模型复核未启用。** 在 `.env` 中确认 `DEEPSEEK_API_KEY` 已填写，运行 `docker compose up -d --force-recreate`，重新打开页面查看检测能力。
-- **登录或审核请求返回 403。** 用 `http://localhost:3001/` 访问。如果改过主机端口，使用修改后的地址。登录和视频审核接口要求使用本机地址。
+- **视频预审页面或接口返回 403。** 用 `http://localhost:3001/` 访问。如果改过主机端口，使用修改后的地址。视频预审页面和接口要求使用本机地址。
 - **构建时下载失败。** 看报错属于拉取基础镜像还是安装 npm 包，再检查 Docker 的网络连通性。用 `docker compose build app` 单独观察构建输出。 [Docker Desktop 排查](https://docs.docker.com/desktop/troubleshoot-and-support/troubleshoot/)
 
 ## 从自己的电脑访问远程容器

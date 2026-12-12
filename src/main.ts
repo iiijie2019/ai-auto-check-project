@@ -4,7 +4,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { AppModule } from './app.module';
-import { AuthService } from './auth/auth.service';
+import { isLocalRequest } from './auth/local-request.guard';
 
 function redirect(response: ServerResponse, location: string): void {
   response.writeHead(302, { Location: location, 'Cache-Control': 'no-store' }).end();
@@ -12,30 +12,21 @@ function redirect(response: ServerResponse, location: string): void {
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
-  const auth = app.get(AuthService);
 
-  app.getHttpAdapter().get('/', (request: IncomingMessage, response: ServerResponse) => {
-    redirect(response, auth.isAuthenticated(request) ? '/video-review/' : '/login/');
-  });
-  app.use('/login', (request: IncomingMessage, response: ServerResponse, next: () => void) => {
-    const pathname = request.url?.split('?')[0];
-    if ((pathname === '/' || pathname === '/index.html') && auth.isAuthenticated(request)) {
+  for (const path of ['/', '/login', '/login/index.html']) {
+    app.getHttpAdapter().get(path, (_request: IncomingMessage, response: ServerResponse) => {
       redirect(response, '/video-review/');
-      return;
-    }
-    response.setHeader('Cache-Control', 'no-store');
-    next();
-  });
-  app.useStaticAssets(join(__dirname, 'auth', 'ui'), { prefix: '/login' });
+    });
+  }
   app.useStaticAssets(join(__dirname, 'workbench', 'ui'), {
     prefix: '/workbench',
   });
   app.use('/video-review', (request: IncomingMessage, response: ServerResponse, next: () => void) => {
-    if (!auth.isAuthenticated(request)) {
-      redirect(response, '/login/');
+    response.setHeader('Cache-Control', 'no-store');
+    if (!isLocalRequest(request)) {
+      response.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }).end('请在本机访问视频审核页面。');
       return;
     }
-    response.setHeader('Cache-Control', 'no-store');
     next();
   });
   app.useStaticAssets(join(__dirname, 'video-review', 'ui'), {

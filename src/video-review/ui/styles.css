@@ -66,10 +66,21 @@ h2 { font-size: 17px; letter-spacing: -.025em; line-height: 1.35; }
 .folder-info strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .folder-info p, .setup-actions p, .coverage-row p, .results-heading p, .empty p, .dialog-heading p, #transfer-caption { color: var(--muted); font-size: 12px; }
 .folder-info p { margin-top: 3px; }
+.chunk-inventory { margin-top: 10px; border: 1px solid #eedcbd; border-radius: 8px; color: var(--orange); background: var(--orange-pale); font-size: 12px; }
+.chunk-inventory summary { padding: 8px 11px; cursor: pointer; font-weight: 650; }
+.chunk-inventory ul { max-height: 240px; margin: 0; padding: 0 11px; overflow: auto; list-style: none; }
+.chunk-inventory li { display: grid; gap: 2px; padding: 7px 0; border-top: 1px solid #eedcbd; overflow-wrap: anywhere; }
+.chunk-inventory li strong { color: var(--ink); }
 .setup-actions { margin-top: 13px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.review-actions { display: flex; flex: none; gap: 6px; }
+.batch-guidance { margin-top: 10px; color: var(--green-dark); font-size: 12px; }
 .coverage h2 { margin-bottom: 4px; }
+.coverage-checks { display: grid; gap: 8px; margin: 12px 0; font-size: 12px; }
+.coverage-checks > div { display: grid; grid-template-columns: 5em minmax(0, 1fr); align-items: baseline; gap: 10px; }
+.coverage-checks dt { font-weight: 700; }
+.coverage-checks dd { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
 .coverage-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-block: 12px; }
-.coverage-row + .coverage-row { border-top: 1px solid #ebefea; }
+.coverage-checks + .coverage-row, .coverage-row + .coverage-row { border-top: 1px solid #ebefea; }
 .coverage-row div { min-width: 0; }
 .coverage-row strong { font-size: 13px; }
 .coverage-row p { margin-top: 3px; overflow-wrap: anywhere; }
@@ -92,7 +103,20 @@ h2 { font-size: 17px; letter-spacing: -.025em; line-height: 1.35; }
 .batch-state { display: inline-flex; align-items: center; gap: 7px; padding: 4px 9px; border-radius: 7px; background: #f1f4ef; color: var(--muted); font-weight: 750; white-space: nowrap; }
 .batch-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .overview[data-state="active"] .batch-state { background: var(--blue-pale); color: var(--blue); }
+.overview[data-state="active"] .batch-state::before {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  background: transparent;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: batch-spin 800ms linear infinite;
+}
 .overview[data-state="done"] .batch-state { background: var(--green-pale); color: var(--green-dark); }
+@keyframes batch-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  .overview[data-state="active"] .batch-state::before { animation: none; }
+}
 #progress-count { color: var(--muted); font-size: 12px; white-space: nowrap; }
 #batch-progress { margin-top: 10px; }
 .overview[data-state="active"] progress::-webkit-progress-value { background: var(--blue); }
@@ -104,7 +128,7 @@ progress::-webkit-progress-value { background: var(--green); border-radius: 8px;
 progress::-moz-progress-bar { background: var(--green); border-radius: 8px; }
 .summary { display: flex; flex-wrap: wrap; gap: 8px 21px; margin-top: 11px; color: var(--muted); font-size: 12px; }
 .summary strong { margin-left: 4px; color: var(--ink); font-variant-numeric: tabular-nums; }
-#transfer-caption { margin-top: 6px; overflow-wrap: anywhere; }
+#transfer-caption { margin-top: 6px; overflow-wrap: anywhere; white-space: pre-line; }
 .records-toolbar { display: flex; justify-content: flex-end; padding: 8px 14px; }
 .records-toolbar label { font-size: 12px; color: var(--muted); }
 .records-toolbar select { padding: 4px 7px; margin-left: 5px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); background: var(--field); }

@@ -10,20 +10,22 @@ import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { VideoAnalysisService } from './video-analysis.service';
 import { createInventory } from './video-inventory';
 import { VideoVisionService } from './video-vision.service';
-import type { VideoBatchSnapshot, VideoFile } from './video-review.types';
+import type { VideoBatchSnapshot, VideoChunkInventory, VideoFile } from './video-review.types';
 
 interface Batch {
   id: string;
+  revision: number;
   createdAt: string;
   finishedAt?: string;
   files: VideoFile[];
+  chunks: VideoChunkInventory[];
   tails: Set<string>;
 }
 
@@ -34,13 +36,19 @@ interface ScanJob {
   path: string;
 }
 
+function reviewConcurrency(): number {
+  const configured = Number(process.env.VIDEO_REVIEW_CONCURRENCY);
+  if (Number.isSafeInteger(configured) && configured > 0) return configured;
+  return availableParallelism() >= 4 ? 2 : 1;
+}
+
 @Injectable()
 export class VideoReviewService {
   private readonly logger = new Logger(VideoReviewService.name);
   private readonly batches = new Map<string, Batch>();
-  private readonly receiving = new Set<string>();
   private readonly queue: ScanJob[] = [];
-  private running = false;
+  private readonly concurrency = reviewConcurrency();
+  private running = 0;
 
   constructor(
     private readonly analysis: VideoAnalysisService,
@@ -48,20 +56,20 @@ export class VideoReviewService {
   ) {}
 
   async config() {
-    const vision = await this.vision.info();
+    const config = { ...await this.vision.info(), reviewConcurrency: this.concurrency };
     try {
       await this.analysis.checkAvailability();
-      return { mediaAvailable: true, ...vision };
+      return { mediaAvailable: true, ...config };
     } catch {
       return {
         mediaAvailable: false,
         mediaError: '本机 FFmpeg 或 ffprobe 无法启动。请检查依赖或在 .env 中配置可执行文件路径。',
-        ...vision,
+        ...config,
       };
     }
   }
 
-  async createBatch(manifest: unknown): Promise<VideoBatchSnapshot> {
+  async createBatch(manifest: unknown, chunkPaths?: unknown): Promise<VideoBatchSnapshot> {
     try {
       await this.analysis.checkAvailability();
     } catch {
@@ -69,8 +77,9 @@ export class VideoReviewService {
     }
     const batch: Batch = {
       id: randomUUID(),
+      revision: 0,
       createdAt: new Date().toISOString(),
-      ...createInventory(manifest),
+      ...createInventory(manifest, chunkPaths),
     };
     this.batches.set(batch.id, batch);
     return this.snapshot(batch);
@@ -83,7 +92,8 @@ export class VideoReviewService {
   async receive(id: string, fileId: string, request: IncomingMessage): Promise<VideoBatchSnapshot> {
     const batch = this.resolveBatch(id);
     const file = this.resolveFile(batch, fileId);
-    if (file.status !== 'awaiting_file' || this.receiving.has(fileId)) {
+    const retry = file.status === 'failed' && file.uploadRetryable;
+    if (file.status !== 'awaiting_file' && !retry) {
       throw new ConflictException('这个视频已收到或正在读取。');
     }
     if (request.headers['content-type']?.split(';')[0].trim() !== 'application/octet-stream') {
@@ -94,21 +104,28 @@ export class VideoReviewService {
       throw new BadRequestException('视频大小与所选文件不一致。');
     }
 
-    this.receiving.add(fileId);
+    file.status = 'receiving_file';
+    if (retry) {
+      delete file.error;
+      delete file.auditedAt;
+      delete file.uploadRetryable;
+      delete batch.finishedAt;
+    }
+    batch.revision++;
     let directory: string | undefined;
     try {
       directory = await mkdtemp(join(tmpdir(), 'gateway-video-review-'));
       const path = join(directory, 'video');
       await this.writeVideo(request, path, file.size);
       file.status = 'queued';
+      batch.revision++;
       this.queue.push({ batch, file, directory, path });
       directory = undefined;
-      void this.drain();
+      this.drain();
     } catch {
-      this.fail(file, '读取文件失败，视频可能已被移动、不完整或本机暂存空间不足。');
+      this.fail(batch, file, '上传未完成或服务器暂存失败，可以重新提交此视频。', true);
       throw new BadRequestException(file.error);
     } finally {
-      this.receiving.delete(fileId);
       if (directory) await this.cleanup(directory);
     }
     return this.snapshot(batch);
@@ -117,8 +134,8 @@ export class VideoReviewService {
   markUploadFailure(id: string, fileId: string): VideoBatchSnapshot {
     const batch = this.resolveBatch(id);
     const file = this.resolveFile(batch, fileId);
-    if (file.status === 'awaiting_file' && !this.receiving.has(file.id)) {
-      this.fail(file, '浏览器未能完整读取并提交该视频。');
+    if (file.status === 'awaiting_file') {
+      this.fail(batch, file, '浏览器未能完整提交该视频，可以重新上传。', true);
     }
     return this.snapshot(batch);
   }
@@ -151,26 +168,27 @@ export class VideoReviewService {
     if (bytes !== expectedBytes) throw new Error('视频流不完整');
   }
 
-  private async drain(): Promise<void> {
-    if (this.running) return;
-    this.running = true;
-    try {
-      while (this.queue.length) {
-        await this.scan(this.queue.shift()!);
-      }
-    } finally {
-      this.running = false;
+  private drain(): void {
+    while (this.running < this.concurrency && this.queue.length) {
+      const job = this.queue.shift()!;
+      this.running++;
+      void this.scan(job).finally(() => {
+        this.running--;
+        this.drain();
+      });
     }
   }
 
   private async scan({ batch, file, directory, path }: ScanJob): Promise<void> {
     file.status = 'running';
+    batch.revision++;
     try {
       const result = await this.analysis.analyze(path, { isTail: batch.tails.has(file.id) });
       file.durationSeconds = result.durationSeconds;
       file.estimatedValidSeconds = result.estimatedValidSeconds;
       file.longestInvalidSeconds = result.longestInvalidSeconds;
       file.issues.push(...result.issues);
+      batch.revision++;
       const review = await this.vision.review(path, result);
       file.issues.push(...review.issues);
       file.reviewCoverage = review.coverage;
@@ -181,21 +199,24 @@ export class VideoReviewService {
           ? 'review'
           : 'clear';
       file.status = 'completed';
-    } catch (error) {
-      const failure = error as Error & { durationSeconds?: number };
-      file.durationSeconds = failure.durationSeconds;
-      this.fail(file, failure.message || '视频无法读取或解码。');
-    } finally {
       file.auditedAt = new Date().toISOString();
+      batch.revision++;
+    } catch (error) {
+      const failure = error instanceof Error ? error as Error & { durationSeconds?: number } : undefined;
+      file.durationSeconds = failure?.durationSeconds;
+      this.fail(batch, file, failure?.message || '视频无法读取或解码。');
+    } finally {
       await this.cleanup(directory);
       this.snapshot(batch);
     }
   }
 
-  private fail(file: VideoFile, error: string): void {
+  private fail(batch: Batch, file: VideoFile, error: string, uploadRetryable = false): void {
     file.status = 'failed';
     file.error = error;
+    if (uploadRetryable) file.uploadRetryable = true;
     file.auditedAt = new Date().toISOString();
+    batch.revision++;
   }
 
   private async cleanup(directory: string): Promise<void> {
@@ -205,13 +226,15 @@ export class VideoReviewService {
   }
 
   private snapshot(batch: Batch): VideoBatchSnapshot {
+    const files = batch.files.map((file) => ({ ...file, issues: [...file.issues] }));
     const summary = {
       total: batch.files.length, completed: 0, failed: 0, skipped: 0, pending: 0, active: 0, issues: 0,
       estimatedDurationSeconds: 0, estimatedValidSeconds: 0,
     };
-    for (const file of batch.files) {
+    for (const file of files) {
       switch (file.status) {
         case 'awaiting_file':
+        case 'receiving_file':
         case 'queued':
           summary.pending++;
           break;
@@ -231,10 +254,12 @@ export class VideoReviewService {
     if (complete) batch.finishedAt ??= new Date().toISOString();
     return {
       id: batch.id,
+      revision: batch.revision,
       createdAt: batch.createdAt,
       finishedAt: batch.finishedAt,
       phase: complete ? 'completed' : summary.active || summary.completed ? 'running' : 'preparing',
-      files: batch.files,
+      files,
+      chunks: batch.chunks,
       summary,
     };
   }

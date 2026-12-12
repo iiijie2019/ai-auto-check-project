@@ -1,106 +1,131 @@
 import { BadRequestException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
-import type { VideoFile } from './video-review.types';
+import type { VideoCamera, VideoChunkInventory, VideoFile } from './video-review.types';
 
 const EXTENSIONS = new Set(['.mp4', '.mov', '.m4v', '.mkv', '.avi', '.webm', '.mts', '.m2ts']);
-const CAMERAS = ['vst_left', 'vst_right', 'cv_upper', 'cv_lower'];
+const CAMERAS: readonly VideoCamera[] = ['vst_left', 'vst_right', 'cv_upper', 'cv_lower'];
+const CHUNK_PREFIX = /^chunk/i;
+const chunkOrder = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 
 interface Chunk {
   session: string;
-  number: number;
-  cameras: Map<string, VideoFile[]>;
+  order: string;
+  files: VideoFile[];
+  availableCameras: Set<VideoCamera>;
 }
 
-export function createInventory(manifest: unknown): { files: VideoFile[]; tails: Set<string> } {
-  if (!Array.isArray(manifest) || !manifest.length) {
-    throw new BadRequestException('请选择包含视频的文件夹。');
+function normalizePath(value: string): string {
+  const path = value.replace(/\\/g, '/');
+  if (path.includes('\0') || /^[a-z]:/i.test(path) ||
+      path.split('/').some((part) => !part || part === '.' || part === '..')) {
+    throw new BadRequestException('采集清单中有无效的相对路径。');
   }
+  return path;
+}
+
+export function createInventory(manifest: unknown, chunkPaths: unknown = []): {
+  files: VideoFile[];
+  tails: Set<string>;
+  chunks: VideoChunkInventory[];
+} {
+  if (!Array.isArray(manifest) || !manifest.length) {
+    throw new BadRequestException('请选择最外层采集文件夹。');
+  }
+  if (!Array.isArray(chunkPaths)) {
+    throw new BadRequestException('采集分片清单格式无效。');
+  }
+
   const files: VideoFile[] = [];
   const tails = new Set<string>();
   const paths = new Set<string>();
-  const chunks = new Map<string, Chunk>();
+  const byPath = new Map<string, Chunk>();
+  const lastChunkOrder = new Map<string, string>();
+  const registerChunk = (session: string, chunkName: string): Chunk => {
+    const path = session + '/' + chunkName;
+    let chunk = byPath.get(path);
+    if (!chunk) {
+      const order = chunkName.replace(CHUNK_PREFIX, '').replace(/^[_ -]+/, '');
+      chunk = { session, order, files: [], availableCameras: new Set() };
+      byPath.set(path, chunk);
+      const lastOrder = lastChunkOrder.get(session);
+      if (lastOrder === undefined || chunkOrder.compare(order, lastOrder) > 0) {
+        lastChunkOrder.set(session, order);
+      }
+    }
+    return chunk;
+  };
+
+  // A chunk may contain timestamp metadata but no video files.
+  for (const value of chunkPaths) {
+    if (typeof value !== 'string') {
+      throw new BadRequestException('采集分片清单中有无效的分片路径。');
+    }
+    const parts = normalizePath(value).split('/');
+    if (parts.length !== 2 || !CHUNK_PREFIX.test(parts[1])) {
+      throw new BadRequestException('采集分片清单中有无效的分片路径。');
+    }
+    registerChunk(parts[0], parts[1]);
+  }
+
   for (const entry of manifest) {
     if (typeof entry?.path !== 'string' || !Number.isSafeInteger(entry.size) || entry.size < 0) {
       throw new BadRequestException('视频清单中有无效的文件名或大小。');
     }
-    const path = entry.path.replace(/\\/g, '/');
+    const path = normalizePath(entry.path);
     const parts = path.split('/');
-    const name = parts.at(-1);
-    if (
-      !name || path.includes('\0') || /^[a-z]:/i.test(path) ||
-      parts.some((part) => !part || part === '.' || part === '..') ||
-      !EXTENSIONS.has(extname(name).toLowerCase()) || paths.has(path)
-    ) {
-      throw new BadRequestException(`无法使用该视频路径：${path}`);
+    if (parts.length !== 4) continue;
+
+    const [session, chunkName, cameraName, name] = parts;
+    const camera = CAMERAS.find((value) => value === cameraName.toLowerCase());
+    if (!CHUNK_PREFIX.test(chunkName) || !camera || !EXTENSIONS.has(extname(name).toLowerCase())) continue;
+    if (paths.has(path)) {
+      throw new BadRequestException(`视频路径重复：${path}`);
     }
     paths.add(path);
+
+    const empty = entry.size === 0;
     const file: VideoFile = {
       id: randomUUID(),
       path,
       name,
+      camera,
       size: entry.size,
-      status: 'awaiting_file',
-      mode: 'standalone',
+      status: empty ? 'failed' : 'awaiting_file',
+      mode: camera === 'vst_left' ? 'left' : 'camera',
       issues: [],
+      ...(empty && { error: '视频文件为零字节。', auditedAt: new Date().toISOString() }),
     };
     files.push(file);
-    addToChunk(file, parts, chunks);
+
+    const chunk = registerChunk(session, chunkName);
+    chunk.files.push(file);
+    if (!empty) chunk.availableCameras.add(camera);
   }
-  const lastChunks = new Map<string, number>();
-  for (const chunk of chunks.values()) {
-    const last = lastChunks.get(chunk.session) ?? -1;
-    lastChunks.set(chunk.session, Math.max(last, chunk.number));
+
+  if (!files.length) {
+    throw new BadRequestException('未找到分片目录中的四机位视频，请选择最外层采集文件夹。');
   }
-  for (const chunk of chunks.values()) {
-    const primary = chunk.cameras.get('vst_left') ?? [];
-    const inventory = [...chunk.cameras.values()].flat();
-    const missing = CAMERAS.filter((camera) =>
-      !chunk.cameras.get(camera)?.some((video) => video.size > 0),
-    );
-    if (missing.length) {
-      (primary[0] ?? inventory[0]).issues.push({
+
+  const chunks: VideoChunkInventory[] = [];
+  for (const [path, chunk] of [...byPath].sort(([left], [right]) => chunkOrder.compare(left, right))) {
+    const missingCameras = CAMERAS.filter((camera) => !chunk.availableCameras.has(camera));
+    chunks.push({ path, videoCount: chunk.files.length, missingCameras });
+    if (missingCameras.length && chunk.files.length) {
+      const representative = chunk.files.find((file) => file.camera === 'vst_left' && file.size > 0)
+        ?? chunk.files.find((file) => file.size > 0)
+        ?? chunk.files[0];
+      representative.issues.push({
         type: 'camera_missing',
         label: '机位缺失或文件为空',
         severity: 'review',
-        evidence: `未找到可用的 ${missing.join('、')}`,
+        evidence: `未找到可用的 ${missingCameras.join('、')}`,
         source: 'inventory',
       });
     }
-    if (chunk.number === lastChunks.get(chunk.session)) {
-      for (const file of primary) tails.add(file.id);
+    if (chunkOrder.compare(chunk.order, lastChunkOrder.get(chunk.session)!) === 0) {
+      for (const file of chunk.files) tails.add(file.id);
     }
   }
-  for (const file of files) {
-    if (file.size === 0) {
-      file.status = 'failed';
-      file.error = '视频文件为零字节。';
-    } else if (file.mode === 'inventory') {
-      file.status = 'skipped';
-    }
-    if (file.status !== 'awaiting_file') file.auditedAt = new Date().toISOString();
-  }
-  return { files, tails };
-}
-
-function addToChunk(file: VideoFile, parts: string[], chunks: Map<string, Chunk>): void {
-  const index = parts.map((part) => /^chunk_\d+$/i.test(part)).lastIndexOf(true);
-  if (index < 0) return;
-  const camera = parts
-    .slice(index + 1)
-    .map((part) => /^(vst_left|vst_right|cv_upper|cv_lower)(?:[._ -]|$)/i.exec(part)?.[1])
-    .find(Boolean)?.toLowerCase();
-  if (!camera) return;
-
-  const chunkPath = parts.slice(0, index + 1).join('/');
-  const chunk = chunks.get(chunkPath) ?? {
-    session: parts.slice(0, index).join('/'),
-    number: Number(parts[index].split('_')[1]),
-    cameras: new Map<string, VideoFile[]>(),
-  };
-  const cameraFiles = chunk.cameras.get(camera) ?? [];
-  cameraFiles.push(file);
-  chunk.cameras.set(camera, cameraFiles);
-  chunks.set(chunkPath, chunk);
-  file.mode = camera === 'vst_left' ? 'left' : 'inventory';
+  return { files, tails, chunks };
 }

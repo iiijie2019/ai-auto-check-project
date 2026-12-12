@@ -12,7 +12,6 @@
     <header class="topbar">
       <div class="shell topbar-inner">
         <div class="brand"><span class="brand-mark" aria-hidden="true">›_</span> AI Gateway</div>
-        <button id="logout" class="button button-outline" type="button">退出登录</button>
       </div>
     </header>
 
@@ -56,24 +55,47 @@
             <span class="folder-icon" aria-hidden="true"></span>
             <div class="folder-info">
               <strong id="folder-name">尚未选择目录</strong>
-              <p id="folder-description">支持 MP4、MOV、MKV 等视频，自动扫描子目录。</p>
+              <p id="folder-description">选择最外层采集目录，自动读取 chunk 分片中的四机位视频。</p>
             </div>
             <button id="choose-folder" class="button button-outline" type="button">选择文件夹</button>
             <input id="folder-picker" type="file" webkitdirectory multiple hidden aria-label="选择采集文件夹">
           </div>
+          <details id="chunk-inventory" class="chunk-inventory" hidden>
+            <summary id="chunk-inventory-summary"></summary>
+            <ul id="missing-chunks"></ul>
+          </details>
+          <p id="batch-guidance" class="batch-guidance" role="status" hidden></p>
           <div class="setup-actions">
-            <p>原视频在本机解码。启用复核时，抽取的关键帧会发送给 DeepSeek。</p>
-            <button id="start-review" class="button button-primary" type="button" disabled>
-              <span class="play-icon" aria-hidden="true"></span>
-              <span id="start-label">开始审核</span>
-            </button>
+            <p>原视频上传至审核服务解码。启用复核时，抽取的关键帧会发送给 DeepSeek。</p>
+            <div class="review-actions">
+              <button id="restore-batch" class="button button-outline" type="button" hidden>重试恢复</button>
+              <button id="new-batch" class="button button-outline" type="button" hidden>新建批次</button>
+              <button id="start-review" class="button button-primary" type="button" disabled>
+                <span class="play-icon" aria-hidden="true"></span>
+                <span id="start-label">开始审核</span>
+              </button>
+            </div>
           </div>
         </section>
 
         <section class="panel coverage" aria-labelledby="coverage-title">
           <h2 id="coverage-title">检测能力</h2>
+          <dl class="coverage-checks">
+            <div>
+              <dt>目录与文件</dt>
+              <dd>分片缺少视频、机位缺失、空文件、视频损坏、无法读取或解码、分片时长不足、短尾片</dd>
+            </div>
+            <div>
+              <dt>画面规则</dt>
+              <dd>黑屏、欠曝、疑似遮挡或失焦、疑似长时间静止</dd>
+            </div>
+            <div>
+              <dt>AI 复核</dt>
+              <dd>疑似贴镜遮挡、疑似明显失焦、疑似闲置画面、疑似手部遮挡、作业状态需复核</dd>
+            </div>
+          </dl>
           <div class="coverage-row">
-            <div><strong>本机视频检测</strong><p>时长、损坏、黑屏、欠曝、模糊、静帧</p></div>
+            <strong>服务端视频检测</strong>
             <span id="media-state" class="pill">正在检查</span>
           </div>
           <div class="coverage-row">
@@ -110,7 +132,7 @@
                 <tr>
                   <th scope="col">视频名称</th>
                   <th scope="col">审核状态</th>
-                  <th scope="col">审核结论</th>
+                  <th scope="col" title="预审估算，规则预估有效时长除以实录时长。">合格率</th>
                   <th scope="col">视频时长</th>
                   <th scope="col">审核时间</th>
                   <th scope="col">存在的问题</th>

@@ -6,8 +6,7 @@
     "deleteOutDir": true,
     "assets": [
       { "include": "workbench/ui/*", "watchAssets": true },
-      { "include": "video-review/ui/*", "watchAssets": true },
-      { "include": "auth/ui/*", "watchAssets": true }
+      { "include": "video-review/ui/*", "watchAssets": true }
     ]
   }
 }

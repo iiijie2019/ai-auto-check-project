@@ -5,7 +5,8 @@ import { promisify } from 'node:util';
 import { VideoAnalysis, VideoIssue } from './video-review.types';
 
 const exec = promisify(execFile);
-const sampleInterval = 0.5;
+const samplesPerSecond = 1;
+const sampleInterval = 1 / samplesPerSecond;
 const minimumStaticSeconds = 3;
 const tailThresholdSeconds = 180;
 const mediaInputOptions = [
@@ -401,7 +402,7 @@ export class VideoAnalysisService {
       '-hide_banner', '-nostdin', '-loglevel', 'error', '-xerror', ...mediaInputOptions,
       '-threads', '2', '-err_detect', 'explode', '-noautorotate', '-i', filePath,
       '-map', '0:V:0', '-an', '-sn', '-dn', '-filter_threads', '1',
-      '-vf', `setpts=PTS-STARTPTS,fps=2:start_time=0:eof_action=pass,scale=${width}:${height}:flags=area`,
+      '-vf', `setpts=PTS-STARTPTS,fps=${samplesPerSecond}:start_time=0:eof_action=pass,scale=${width}:${height}:flags=area`,
       '-threads', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1',
     ], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
 
